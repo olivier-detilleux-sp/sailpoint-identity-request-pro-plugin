@@ -42,6 +42,7 @@ import type {
   TeamFollowUp,
   TeamPendingResult,
 } from "./types.ts";
+import { useEscapeClose } from "./useEscapeClose.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** Peer comparison needs a minimum team to mean something. */
@@ -1049,6 +1050,7 @@ const AccessDetailDrawer = ({
   onExtend: (item: ExpiringItem) => void;
 }) => {
   const t = useTranslation();
+  useEscapeClose(!!item, onClose);
   const fmt = (d?: string | Date | null) =>
     d ? new Date(d).toLocaleDateString() : "";
   return createPortal(
@@ -1174,6 +1176,9 @@ const ExtendDialog = ({
   onDone: (doneKeys: string[]) => void;
 }) => {
   const t = useTranslation();
+  useEscapeClose(true, () => {
+    if (!sending) onClose();
+  });
   const [mode, setMode] = useState<"days" | "date">("days");
   const [days, setDays] = useState(90);
   const [date, setDate] = useState("");
@@ -1664,6 +1669,9 @@ const GapActionDialog = ({
   onClose: () => void;
 }) => {
   const t = useTranslation();
+  useEscapeClose(true, () => {
+    if (!sending) onClose();
+  });
   const isRevoke = action.kind === "revoke";
   const [comment, setComment] = useState("");
   const [sending, setSending] = useState(false);

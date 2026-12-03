@@ -1,4 +1,9 @@
 import {
+  sodViolationOf,
+  hasSodViolation,
+  SodViolationBanner,
+} from "./SodViolation.tsx";
+import {
   useState,
   useEffect,
   useRef,
@@ -36,6 +41,9 @@ import {
   Ban,
   Layers,
   Star,
+  TriangleAlert,
+  ShieldAlert,
+  ArrowLeftRight,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
@@ -60,6 +68,7 @@ import {
   FormInstanceRef,
 } from "./types.ts";
 import { getPreference, setPreference } from "./plugin/preferences.ts";
+import { useEscapeClose } from "./useEscapeClose.ts";
 import {
   SailPointService,
   BATCH_ID_KEY,
@@ -1484,6 +1493,7 @@ const BeneficiarySelection = ({
   const details = inspectedIdentity
     ? inspectedIdentityDetails[inspectedIdentity.id]
     : null;
+  useEscapeClose(!!inspectedIdentity, () => setInspectingIdentityId(null));
   const accessItems = details?.accessItems || [];
   const roleAssignments = details?.roleAssignments || {};
   const restricted = details?.restricted || {};
@@ -2414,6 +2424,8 @@ interface TrackerStep {
   label: string;
   body: string;
   detail?: string;
+  /** Highlights the step (amber): done, but something to know about. */
+  warning?: boolean;
 }
 
 const fmtDate = (value?: string | null) =>
@@ -2522,19 +2534,15 @@ const buildTrackerSteps = (
             : undefined,
       });
     } else if (name === "SOD_PHASE") {
-      const violated = (
-        req.sodViolationContext?.violationCheckResult?.violatedPolicies || []
-      )
-        .map((p) => p?.name)
-        .filter(Boolean)
-        .join(", ");
+      const sod = sodViolationOf(req);
       steps.push({
         key: `phase-${idx}`,
         kind: "sod",
         status,
         label: labelFor(status, date),
-        body: t("historyView.stepSod"),
-        detail: violated ? t("historyView.stepSodViolation", violated) : undefined,
+        body: sod ? t("historyView.stepSodViolated") : t("historyView.stepSod"),
+        warning: !!sod,
+        detail: sod ? sod.policies.join(", ") : undefined,
       });
     } else if (name === "APPROVAL_PHASE") {
       const approvals = req.approvalDetails || [];
@@ -2752,8 +2760,12 @@ const RequestTracker = ({ steps }: { steps: TrackerStep[] }) => (
     {steps.map((step, i) => {
       const isLast = i === steps.length - 1;
       const Icon = STEP_ICONS[step.kind] || Clock;
-      const circleCls =
-        step.status === "complete"
+      const warn = !!step.warning && step.status !== "pending";
+      const circleCls = warn
+        ? step.status === "active"
+          ? "bg-amber-500 text-white ring-4 ring-amber-500/20"
+          : "bg-amber-500 text-white"
+        : step.status === "complete"
           ? "bg-emerald-500 text-white"
           : step.status === "active"
             ? "bg-action text-white ring-4 ring-action/20"
@@ -2767,7 +2779,9 @@ const RequestTracker = ({ steps }: { steps: TrackerStep[] }) => (
             <div
               className={`w-8 h-8 rounded-full flex items-center justify-center ${circleCls}`}
             >
-              {step.status === "complete" ? (
+              {warn ? (
+                <ShieldAlert size={16} strokeWidth={2.5} />
+              ) : step.status === "complete" ? (
                 <Check size={16} strokeWidth={3} />
               ) : step.status === "error" ? (
                 <X size={16} strokeWidth={3} />
@@ -2794,7 +2808,9 @@ const RequestTracker = ({ steps }: { steps: TrackerStep[] }) => (
           >
             <div
               className={`rounded-lg px-3 py-2 ${
-                step.status === "active"
+                warn && step.status !== "error"
+                  ? "bg-amber-50 border border-amber-300"
+                  : step.status === "active"
                   ? "bg-action/5 border border-action/30"
                   : step.status === "error"
                     ? "bg-red-50 border border-red-200"
@@ -2803,7 +2819,9 @@ const RequestTracker = ({ steps }: { steps: TrackerStep[] }) => (
             >
               <div
                 className={`text-xs font-semibold ${
-                  step.status === "error"
+                  warn && step.status !== "error"
+                    ? "text-amber-700"
+                    : step.status === "error"
                     ? "text-red-600"
                     : step.status === "active"
                       ? "text-action"
@@ -3061,6 +3079,9 @@ const ReRequestDialog = ({
   onSubmitted,
 }: ReRequestDialogProps) => {
   const t = useTranslation();
+  useEscapeClose(true, () => {
+    if (!submitting) onClose();
+  });
   const isRetry = mode === "retry";
   const originalEnd = toDateInput(request.removeDate);
 
@@ -3472,6 +3493,7 @@ const RequestDrawer = ({
           ? "other"
           : null;
   const steps = buildTrackerSteps(request, t);
+  const sodInfo = sodViolationOf(request);
   const formEntries = flattenRequestForm(request.form);
 
   const approvalComments = (request.approvalDetails || []).flatMap((appr) => {
@@ -3580,6 +3602,13 @@ const RequestDrawer = ({
           <h4 className="text-sm font-semibold text-slate-800">
             {t("historyView.detailsTitle")}
           </h4>
+
+          {sodInfo && (
+            <SodViolationBanner
+              sod={sodInfo}
+              identity={request.requestedFor}
+            />
+          )}
 
           <DetailCard title={t("historyView.whatTitle")}>
             <div className="flex items-start justify-between gap-3">
@@ -3826,6 +3855,7 @@ export const RequestPanelOverlay = ({
   onChanged: () => void;
 }) => {
   const t = useTranslation();
+  useEscapeClose(true, onClose);
   const [request, setRequest] = useState<AccessRequestStatus | undefined>(
     initial,
   );
@@ -4028,6 +4058,11 @@ const batchStats = (requests: AccessRequestStatus[]) => {
       tone: "bg-red-50 text-red-700 border-red-200",
     },
     {
+      key: "sod",
+      count: requests.filter(hasSodViolation).length,
+      tone: "bg-amber-50 text-amber-800 border-amber-300",
+    },
+    {
       key: "cancelled",
       count: count((st) => st === "CANCELLED" || st === "TERMINATED"),
       tone: "bg-slate-100 text-slate-600 border-slate-200",
@@ -4088,6 +4123,7 @@ const FavoriteNameDialog = ({
   onClose: () => void;
 }) => {
   const t = useTranslation();
+  useEscapeClose(true, onClose);
   const [name, setName] = useState(initial);
   const submit = () => onSave(name.trim() || initial);
   return createPortal(
@@ -4121,7 +4157,6 @@ const FavoriteNameDialog = ({
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") submit();
-                if (e.key === "Escape") onClose();
               }}
               placeholder={t("historyView.favoriteNamePlaceholder")}
               className="form-field w-full mt-2 py-2 px-3 text-sm font-normal text-slate-900"
@@ -4208,6 +4243,7 @@ const HistoryView = ({
     null,
   );
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+  useEscapeClose(!!selectedRequestId, () => setSelectedRequestId(null));
 
   // Favorites (kept in the browser, per user).
   const { user: favUser } = usePlugin();
@@ -4360,6 +4396,15 @@ const HistoryView = ({
                   </span>
                 </span>
               </div>
+              {sodViolationOf(req) && (
+                <span
+                  title={sodViolationOf(req)!.policies.join("\n")}
+                  className="inline-flex items-center gap-1 mt-1.5 text-[11px] font-semibold px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-800"
+                >
+                  <TriangleAlert size={12} />
+                  {t("historyView.sodBadge")}
+                </span>
+              )}
               {!nested && <MetadataChips metadata={req.clientMetadata} />}
             </div>
           </div>
@@ -4522,6 +4567,9 @@ const HistoryView = ({
                       key={st.key}
                       className={`text-xs font-semibold px-2 py-0.5 rounded-md border ${st.tone}`}
                     >
+                      {st.key === "sod" && (
+                        <TriangleAlert size={11} className="inline mr-1 -mt-0.5" />
+                      )}
                       {t(`historyView.batch_${st.key}`, st.count)}
                     </span>
                   ))}
@@ -5688,6 +5736,7 @@ const AppPanel = ({
   stackShift?: number;
 }) => {
   const t = useTranslation();
+  useEscapeClose(true, onClose);
   return (
     <>
       <motion.div
@@ -6326,13 +6375,8 @@ export default function App() {
     });
   };
 
-  const handleSubmit = async () => {
-    // Modal dialogs (alert) are blocked by the plugin iframe sandbox: use an inline notice.
-    if (selectedIdentities.length === 0) {
-      setNotice({ type: "error", text: t("app.selectBeneficiaryAlert") });
-      return;
-    }
-
+  /** Sends the cart. */
+  const submitCart = async () => {
     setNotice(null);
     setLoading(true);
     try {
@@ -6362,6 +6406,16 @@ export default function App() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = async () => {
+    // Modal dialogs (alert) are blocked by the plugin iframe sandbox: use an inline notice.
+    if (selectedIdentities.length === 0) {
+      setNotice({ type: "error", text: t("app.selectBeneficiaryAlert") });
+      return;
+    }
+
+    await submitCart();
   };
 
   useEffect(() => {
@@ -6472,6 +6526,7 @@ export default function App() {
     setActiveItem(null);
     setEditingCartIndex(null);
   };
+  useEscapeClose(!!activeItem, closeRequestPanel);
 
   const addToCart = (item: AccessItem, values: Record<string, any>) => {
     if (editingCartIndex !== null && cart[editingCartIndex]) {
@@ -6525,6 +6580,7 @@ export default function App() {
     resetGlobals();
     setConfirmEmpty(false);
   };
+  useEscapeClose(showCart, () => setShowCart(false));
   const cartIncomplete = cart.some(
     (line) => cartLineIssues(effectiveLine(line), t).length > 0,
   );

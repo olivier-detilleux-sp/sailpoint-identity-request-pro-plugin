@@ -6,6 +6,7 @@ import { describeApiError } from "./plugin/apiClient.ts";
 import { usePlugin } from "./plugin/PluginProvider.tsx";
 import { useTranslation } from "./i18n.ts";
 import { AccessItemType, type AccessRequestStatus } from "./types.ts";
+import { useEscapeClose } from "./useEscapeClose.ts";
 
 /** Last reminder sent per request + approver (this session only). */
 const reminderSentAt = new Map<string, number>();
@@ -68,6 +69,9 @@ export const ReminderDialog = ({
   onClose: () => void;
 }) => {
   const t = useTranslation();
+  useEscapeClose(true, () => {
+    if (!sending) onClose();
+  });
   const keyOf = (r: AccessRequestStatus, approverId: string) =>
     `${r.accessRequestId}:${approverId}`;
   const [selected, setSelected] = useState<string[]>(
@@ -291,6 +295,9 @@ export const CancelRequestsDialog = ({
   onDone: (cancelledIds: string[]) => void;
 }) => {
   const t = useTranslation();
+  useEscapeClose(true, () => {
+    if (!running) onClose();
+  });
   const [comment, setComment] = useState("");
   const [running, setRunning] = useState(false);
   const [results, setResults] = useState<

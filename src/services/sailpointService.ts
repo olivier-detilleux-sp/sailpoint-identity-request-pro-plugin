@@ -29,6 +29,7 @@ import {
   TeamFollowUp,
   TeamPendingItem,
   TeamPendingResult,
+  SodPolicyInfo,
 } from "../types";
 import {
   describeApiError,
@@ -2491,6 +2492,71 @@ export class SailPointService {
       }
     }
     return results;
+  }
+
+  private static sodPolicyCache = new Map<string, Promise<SodPolicyInfo | null>>();
+
+  /**
+   * Severity, remediation advice and mitigating controls of a SoD policy
+   * (`GET /v3/sod-policies/{id}`). `null` when the caller may not read it.
+   */
+  static getSodPolicy(id: string): Promise<SodPolicyInfo | null> {
+    const cache = SailPointService.sodPolicyCache;
+    let hit = cache.get(id);
+    if (!hit) {
+      hit = requestJson<any>("GET", `/v3/sod-policies/${encodeURIComponent(id)}`)
+        .then(({ data }) =>
+          data && typeof data === "object"
+            ? {
+                id,
+                name: data.name,
+                description: data.description || null,
+                level: data.level || null,
+                correctionAdvice: data.correctionAdvice || null,
+                compensatingControls: data.compensatingControls || null,
+              }
+            : null,
+        )
+        .catch((e) => {
+          console.warn("sod-policies: policy unavailable", e);
+          return null;
+        });
+      cache.set(id, hit);
+    }
+    return hit;
+  }
+
+  private static revocableCache = new Map<string, Promise<boolean | null>>();
+
+  /**
+   * Whether an access can be removed through a REVOKE_ACCESS request: its
+   * `revocable` flag (entitlement, access profile or role). `null` when the
+   * flag is unset or unreadable.
+   */
+  static isAccessRevocable(type: string, id: string): Promise<boolean | null> {
+    const path =
+      type === "ENTITLEMENT"
+        ? `/beta/entitlements/${id}`
+        : type === "ACCESS_PROFILE"
+          ? `/v3/access-profiles/${id}`
+          : type === "ROLE"
+            ? `/v3/roles/${id}`
+            : null;
+    if (!path) return Promise.resolve(null);
+    const cache = SailPointService.revocableCache;
+    let hit = cache.get(`${type}:${id}`);
+    if (!hit) {
+      hit = requestJson<any>("GET", path)
+        .then(({ data }) =>
+          typeof data?.revocable === "boolean" ? data.revocable : null,
+        )
+        .catch((e) => {
+          console.warn("revocable flag unavailable", e);
+          return null;
+        });
+      cache.set(`${type}:${id}`, hit);
+    }
+    return hit;
   }
 
   /** Requests accesses the team member does not hold yet (one request per access). */

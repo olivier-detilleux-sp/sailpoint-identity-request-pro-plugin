@@ -368,6 +368,27 @@ export interface RequestListFilters {
   createdTo?: string;
 }
 
+/** One access of a side of a separation-of-duties conflict. */
+export interface SodCriterion {
+  id?: string | null;
+  name?: string | null;
+  type?: string | null;
+  /** True when the identity already holds it (STANDING), false when requested (PENDING). */
+  existing?: boolean | null;
+  conflictType?: string | null;
+}
+
+/** What a SoD policy says about severity and how to fix / mitigate a violation. */
+export interface SodPolicyInfo {
+  id: string;
+  name: string;
+  description?: string | null;
+  /** CRITICAL | HIGH | MEDIUM | LOW (HIGH when the policy does not set one). */
+  level?: string | null;
+  correctionAdvice?: string | null;
+  compensatingControls?: string | null;
+}
+
 export interface AccessRequestStatus {
   accessRequestId: string;
   name: string;
@@ -419,8 +440,16 @@ export interface AccessRequestStatus {
   sodViolationContext?: {
     state?: string | null;
     violationCheckResult?: {
-      violatedPolicies?: Array<{ name?: string | null }> | null;
+      violatedPolicies?: Array<{ id?: string | null; name?: string | null }> | null;
+      violationContexts?: Array<{
+        policy?: { id?: string | null; name?: string | null } | null;
+        conflictingAccessCriteria?: {
+          leftCriteria?: { criteriaList?: SodCriterion[] | null } | null;
+          rightCriteria?: { criteriaList?: SodCriterion[] | null } | null;
+        } | null;
+      }> | null;
     } | null;
+    preventSetting?: string | null;
   } | null;
   startDate?: string | null;
   removeDate?: string | null;
