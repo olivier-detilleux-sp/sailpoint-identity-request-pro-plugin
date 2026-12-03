@@ -1,0 +1,16 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+# Tenant specific devDocumentHeaders printed by `sail ui-plugins create|link`
+.plugin-dev-headers.json
+# Saved ISC pages used as style reference (tenant session content)
+isc/
+
+scripts/isc/.cache/
+scripts/isc/__pycache__/
+scripts

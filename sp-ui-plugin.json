@@ -1,0 +1,30 @@
+{
+    "version": 1,
+    "manifest": {
+        "alias": "identity-request-pro",
+        "name": {
+            "en": "Identity Request Pro",
+            "fr": "Identity Request Pro"
+        },
+        "description": {
+            "en": "Guided access request portal: pick beneficiaries, browse the catalog, fill contextual forms and track requests.",
+            "fr": "Portail de demande d'accès guidé : choix des bénéficiaires, catalogue, formulaires contextuels et suivi des demandes."
+        },
+        "apiScopes": [
+            "sp:scopes:all"
+        ],
+        "state": "ENABLED",
+        "contentSecurityPolicies": {},
+        "permissionPolicy": {},
+        "iframeAllow": {},
+        "slots": [
+            {
+                "slotId": "full-page"
+            }
+        ]
+    },
+    "build": {
+        "outDir": "./dist",
+        "port": 4200
+    }
+}

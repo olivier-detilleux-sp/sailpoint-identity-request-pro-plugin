@@ -1,0 +1,411 @@
+@import "tailwindcss";
+
+/*
+ * Look and feel of the Identity Security Cloud UI (Horizon design system).
+ *
+ *  - Font: Inter (the ISC `--font-family-default`). The files are bundled
+ *    (src/assets/fonts/inter): the plugin CSP only allows `font-src 'self'`.
+ *  - Colors: the action / link / navigation colors are the ISC defaults and are
+ *    replaced at runtime by the tenant brand (src/plugin/theme.ts). Every shade
+ *    is derived from them with color-mix(), so a re-branded tenant needs no
+ *    rebuild. Grays, borders and page background are the Horizon tokens.
+ *  - Shapes: 8px radius on controls (buttons, fields, switches), like Horizon.
+ */
+
+/* Inter, latin */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/inter/latin-400.woff2") format("woff2");
+  unicode-range: U+00??, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./assets/fonts/inter/latin-500.woff2") format("woff2");
+  unicode-range: U+00??, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./assets/fonts/inter/latin-600.woff2") format("woff2");
+  unicode-range: U+00??, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./assets/fonts/inter/latin-700.woff2") format("woff2");
+  unicode-range: U+00??, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191,
+    U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Inter, latin-ext */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/inter/latin-ext-400.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7,
+    U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("./assets/fonts/inter/latin-ext-500.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7,
+    U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("./assets/fonts/inter/latin-ext-600.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7,
+    U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./assets/fonts/inter/latin-ext-700.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7,
+    U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+
+  /* Tenant brand (defaults = ISC). Hover is the Horizon "darker" shade. */
+  --color-action: #0074d9;
+  --color-action-hover: color-mix(in srgb, var(--color-action) 76%, black);
+  --color-link: #0074d9;
+  --color-nav: #0033a1;
+  --color-hero: var(--color-nav);
+
+  /* Horizon form fields */
+  --color-field: #fcfdfd;
+  --color-field-border: #cbd5e1;
+  --color-field-hover: #868788;
+  --color-focus: #1d5ade;
+
+  /* Horizon grays: text #282e34 / #212b36, muted #637381, content border
+     #e2e8f0, field border #cbd5e1, page background #f3f6f8. */
+  --color-slate-50: #f7f8f9;
+  --color-slate-100: #f3f6f8;
+  --color-slate-200: #e2e8f0;
+  --color-slate-300: #cbd5e1;
+  --color-slate-400: #9ea8b1;
+  --color-slate-500: #637381;
+  --color-slate-600: #54626e;
+  --color-slate-700: #45515a;
+  --color-slate-800: #282e34;
+  --color-slate-900: #212b36;
+  --color-slate-950: #191d20;
+
+  /* "indigo" is the accent scale of the app: shades of the action color. */
+  --color-indigo-50: color-mix(in srgb, var(--color-action) 6%, white);
+  --color-indigo-100: color-mix(in srgb, var(--color-action) 12%, white);
+  --color-indigo-200: color-mix(in srgb, var(--color-action) 25%, white);
+  --color-indigo-300: color-mix(in srgb, var(--color-action) 45%, white);
+  --color-indigo-400: color-mix(in srgb, var(--color-action) 70%, white);
+  --color-indigo-500: var(--color-action);
+  --color-indigo-600: var(--color-action);
+  --color-indigo-700: var(--color-action-hover);
+  --color-indigo-800: color-mix(in srgb, var(--color-action) 60%, black);
+  --color-indigo-900: color-mix(in srgb, var(--color-action) 45%, black);
+
+  /* Horizon radii: sm 6px, md 8px (controls), lg 12px, xl 16px (cards). */
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+}
+
+/* Horizon buttons (slpt-btn): 8px radius, 500 weight, 120px min width. */
+@layer components {
+  .btn-primary,
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-width: 7.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25rem;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      color 0.2s linear,
+      background-color 0.2s linear,
+      border-color 0.2s linear;
+  }
+  .btn-primary:focus-visible,
+  .btn-secondary:focus-visible {
+    outline: 1px solid var(--color-action);
+    outline-offset: 2px;
+  }
+  .btn-primary:disabled,
+  .btn-secondary:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+  .btn-primary {
+    background-color: var(--color-action);
+    border-color: var(--color-action);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background-color: var(--color-action-hover);
+    border-color: var(--color-action-hover);
+  }
+  .btn-secondary {
+    background-color: #fff;
+    border-color: #dadde1;
+    color: #282e34;
+  }
+  .btn-secondary:hover:not(:disabled) {
+    background-color: #f4f6f8;
+    border-color: #595b5c;
+  }
+
+  /*
+   * Horizon card (`slpt-horizontal-card`), same declarations as ISC: 1px
+   * border from --hz-content-border-color, 8px radius, --hz-card-shadow.
+   * (display / min-width / min-height of the native card are layout-specific
+   * and not reproduced.)
+   *
+   * The --hz-card-* / --hz-content-border-color tokens are NOT defined where
+   * ISC renders the access request cards (mfe-admiral is outside the scopes
+   * that carry the token class), so ISC actually shows the fallback values:
+   * border #dfe3e7 and a faint 0 2px 4px shadow. They are deliberately left
+   * undefined here to get the same result.
+   */
+  .hz-card {
+    background-color: var(--hz-card-background, #ffffff);
+    color: var(--hz-card-color, inherit);
+    border: 1px solid var(--hz-content-border-color, #dfe3e7);
+    border-radius: 8px;
+    box-shadow: var(--hz-card-shadow, 0 2px 4px rgba(0, 0, 0, 0.04));
+  }
+  /* Horizon text fields: light background, slate border, focus border. */
+  .form-field {
+    background-color: var(--color-field);
+    border: 1px solid var(--color-field-border);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px 0 #1212170d;
+    outline: none;
+    transition: border-color 0.2s linear;
+  }
+  .form-field:hover {
+    border-color: var(--color-field-hover);
+  }
+  .form-field:focus,
+  .form-field:focus-within {
+    border-color: var(--color-focus);
+  }
+  .form-field::placeholder {
+    color: #637381;
+  }
+}
+
+body {
+  margin: 0;
+  background-color: var(--hz-page, #f3f6f8);
+  color: var(--color-slate-900);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-action) 15%, transparent);
+  border-radius: 4px;
+}
+
+.custom-scrollbar:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-action) 30%, transparent);
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/*
+ * Dark mode. App Shell tells the plugin which scheme is active (see
+ * plugin/theme.ts, which sets this class like the SailPoint design system
+ * does). The whole UI is written with the slate / indigo / status scales, so
+ * the dark theme is a remap of those variables; the brand colors are the
+ * tenant's dark ones (darkActionButtonColor, darkActiveLinkColor,
+ * darkNavigationColor), or the design-system dark defaults.
+ */
+.spds-dark {
+  --hz-page: #14181c;
+  --hz-surface: #1c2228;
+
+  --color-action-hover: color-mix(in srgb, var(--color-action) 78%, white);
+  --color-hero: color-mix(in srgb, var(--color-nav) 30%, #0b1220);
+
+  --color-field: #151a1f;
+  --color-field-border: #404b55;
+  --color-field-hover: #6e7b87;
+  --color-focus: var(--color-action);
+
+  --color-slate-50: #1f262c;
+  --color-slate-100: #252d35;
+  --color-slate-200: #313a43;
+  --color-slate-300: #404b55;
+  --color-slate-400: #6e7b87;
+  --color-slate-500: #8f9ba6;
+  --color-slate-600: #aab4be;
+  --color-slate-700: #c2cad2;
+  --color-slate-800: #dde2e7;
+  --color-slate-900: #eef1f4;
+  --color-slate-950: #f7f9fa;
+
+  --color-indigo-50: color-mix(in srgb, var(--color-action) 14%, var(--hz-surface));
+  --color-indigo-100: color-mix(in srgb, var(--color-action) 22%, var(--hz-surface));
+  --color-indigo-200: color-mix(in srgb, var(--color-action) 35%, var(--hz-surface));
+  --color-indigo-300: color-mix(in srgb, var(--color-action) 55%, var(--hz-surface));
+  --color-indigo-700: var(--color-action-hover);
+  --color-indigo-800: color-mix(in srgb, var(--color-action) 70%, white);
+  --color-indigo-900: color-mix(in srgb, var(--color-action) 55%, white);
+
+  --color-red-50: color-mix(in srgb, #ef4444 12%, var(--hz-surface));
+  --color-red-100: color-mix(in srgb, #ef4444 18%, var(--hz-surface));
+  --color-red-200: color-mix(in srgb, #ef4444 30%, var(--hz-surface));
+  --color-red-600: color-mix(in srgb, #ef4444 70%, white);
+  --color-red-700: color-mix(in srgb, #ef4444 55%, white);
+  --color-red-800: color-mix(in srgb, #ef4444 42%, white);
+  --color-amber-50: color-mix(in srgb, #f59e0b 12%, var(--hz-surface));
+  --color-amber-100: color-mix(in srgb, #f59e0b 18%, var(--hz-surface));
+  --color-amber-200: color-mix(in srgb, #f59e0b 30%, var(--hz-surface));
+  --color-amber-600: color-mix(in srgb, #f59e0b 70%, white);
+  --color-amber-700: color-mix(in srgb, #f59e0b 55%, white);
+  --color-amber-800: color-mix(in srgb, #f59e0b 42%, white);
+  --color-emerald-50: color-mix(in srgb, #10b981 12%, var(--hz-surface));
+  --color-emerald-100: color-mix(in srgb, #10b981 18%, var(--hz-surface));
+  --color-emerald-200: color-mix(in srgb, #10b981 30%, var(--hz-surface));
+  --color-emerald-600: color-mix(in srgb, #10b981 70%, white);
+  --color-emerald-700: color-mix(in srgb, #10b981 55%, white);
+  --color-emerald-800: color-mix(in srgb, #10b981 42%, white);
+  --color-rose-50: color-mix(in srgb, #f43f5e 12%, var(--hz-surface));
+  --color-rose-100: color-mix(in srgb, #f43f5e 18%, var(--hz-surface));
+  --color-rose-200: color-mix(in srgb, #f43f5e 30%, var(--hz-surface));
+  --color-rose-600: color-mix(in srgb, #f43f5e 70%, white);
+  --color-rose-700: color-mix(in srgb, #f43f5e 55%, white);
+  --color-rose-800: color-mix(in srgb, #f43f5e 42%, white);
+  --color-violet-50: color-mix(in srgb, #8b5cf6 12%, var(--hz-surface));
+  --color-violet-100: color-mix(in srgb, #8b5cf6 18%, var(--hz-surface));
+  --color-violet-200: color-mix(in srgb, #8b5cf6 30%, var(--hz-surface));
+  --color-violet-600: color-mix(in srgb, #8b5cf6 70%, white);
+  --color-violet-700: color-mix(in srgb, #8b5cf6 55%, white);
+  --color-violet-800: color-mix(in srgb, #8b5cf6 42%, white);
+  --color-blue-50: color-mix(in srgb, #3b82f6 12%, var(--hz-surface));
+  --color-blue-100: color-mix(in srgb, #3b82f6 18%, var(--hz-surface));
+  --color-blue-200: color-mix(in srgb, #3b82f6 30%, var(--hz-surface));
+  --color-blue-600: color-mix(in srgb, #3b82f6 70%, white);
+  --color-blue-700: color-mix(in srgb, #3b82f6 55%, white);
+  --color-blue-800: color-mix(in srgb, #3b82f6 42%, white);
+  --color-orange-50: color-mix(in srgb, #f97316 12%, var(--hz-surface));
+  --color-orange-100: color-mix(in srgb, #f97316 18%, var(--hz-surface));
+  --color-orange-200: color-mix(in srgb, #f97316 30%, var(--hz-surface));
+  --color-orange-600: color-mix(in srgb, #f97316 70%, white);
+  --color-orange-700: color-mix(in srgb, #f97316 55%, white);
+  --color-orange-800: color-mix(in srgb, #f97316 42%, white);
+  --color-yellow-50: color-mix(in srgb, #eab308 12%, var(--hz-surface));
+  --color-yellow-100: color-mix(in srgb, #eab308 18%, var(--hz-surface));
+  --color-yellow-200: color-mix(in srgb, #eab308 30%, var(--hz-surface));
+  --color-yellow-600: color-mix(in srgb, #eab308 70%, white);
+  --color-yellow-700: color-mix(in srgb, #eab308 55%, white);
+  --color-yellow-800: color-mix(in srgb, #eab308 42%, white);
+  color-scheme: dark;
+}
+
+.spds-dark .bg-white {
+  background-color: var(--hz-surface);
+}
+.spds-dark .bg-white.hover\:bg-slate-50:hover {
+  background-color: var(--color-slate-50);
+}
+.spds-dark .bg-white.hover\:bg-indigo-50:hover {
+  background-color: var(--color-indigo-50);
+}
+.spds-dark .bg-slate-900 {
+  background-color: #2d363f;
+}
+/* Dimmers must stay dark although the slate scale is flipped. */
+.spds-dark .bg-slate-950\/40,
+.spds-dark .bg-slate-900\/40,
+.spds-dark .bg-slate-900\/30 {
+  background-color: rgb(0 0 0 / 0.6);
+}
+.spds-dark .hz-card {
+  background-color: var(--hz-surface);
+  border-color: var(--color-slate-200);
+  box-shadow: none;
+}
+.spds-dark .btn-primary,
+.spds-dark .bg-action.text-white {
+  color: #0a1620;
+}
+.spds-dark .btn-secondary {
+  background-color: transparent;
+  border-color: var(--color-slate-300);
+  color: var(--color-slate-800);
+}
+.spds-dark .btn-secondary:hover:not(:disabled) {
+  background-color: var(--color-slate-100);
+  border-color: var(--color-slate-500);
+}
+.spds-dark .form-field {
+  box-shadow: none;
+}
+.spds-dark .form-field::placeholder {
+  color: var(--color-slate-400);
+}

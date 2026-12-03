@@ -1,0 +1,11 @@
+{
+  "startDate": false,
+  "requestForAnyone": "tenant",
+  "identityResultLimit": 250,
+  "accessResultLimit": 1000,
+  "features": {
+    "teamTracking": true,
+    "reminder": true,
+    "reRequest": true
+  }
+}
