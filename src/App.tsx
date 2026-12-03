@@ -33,6 +33,9 @@ import {
   ShieldCheck,
   UserCheck,
   Flag,
+  Ban,
+  Layers,
+  Star,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
@@ -59,14 +62,31 @@ import {
 import { getPreference, setPreference } from "./plugin/preferences.ts";
 import {
   SailPointService,
+  BATCH_ID_KEY,
+  BATCH_SIZE_KEY,
   identityResultLimit,
   accessResultLimit,
 } from "./services/sailpointService.ts";
 import { pluginConfig } from "./pluginConfig.ts";
+import {
+  Favorite,
+  loadFavorites,
+  saveFavorites,
+  slimRequest,
+  singleFavoriteKey,
+  batchFavoriteKey,
+} from "./favorites.ts";
 import { isOrgAdmin } from "./plugin/sdk.ts";
 import { TeamTrackingView } from "./TeamTracking.tsx";
 import { usePlugin } from "./plugin/PluginProvider.tsx";
 import { describeApiError } from "./plugin/apiClient.ts";
+import {
+  ReminderDialog,
+  CancelRequestsDialog,
+  pendingApprovers,
+  canCancelRequest,
+  type CancelTarget,
+} from "./RequestActions.tsx";
 import getBrowserLocale, {
   LocaleContext,
   getTranslator,
@@ -308,6 +328,43 @@ function SegmentedSwitch<T extends string>({
   );
 }
 
+/** The "x" of a search field: empties it (hidden while the field is empty). */
+const ClearSearchButton = ({
+  value,
+  onClear,
+  className = "",
+  size = 14,
+}: {
+  value: string;
+  onClear: () => void;
+  className?: string;
+  size?: number;
+}) => {
+  const t = useTranslation();
+  if (!value) return null;
+  return (
+    <button
+      type="button"
+      onClick={onClear}
+      title={t("app.clearSearch")}
+      aria-label={t("app.clearSearch")}
+      className={`p-1 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer ${className}`}
+    >
+      <X size={size} />
+    </button>
+  );
+};
+
+/** Escape empties a search field. */
+const clearOnEscape =
+  (value: string, onClear: () => void) =>
+  (e: { key: string; stopPropagation: () => void }) => {
+    if (e.key === "Escape" && value) {
+      e.stopPropagation();
+      onClear();
+    }
+  };
+
 /** Search field of the toolbars: the Horizon search bar. */
 const ToolbarSearch = ({
   value,
@@ -326,12 +383,19 @@ const ToolbarSearch = ({
       type="text"
       value={value}
       onChange={(e) => onChange(e.target.value)}
+      onKeyDown={clearOnEscape(value, () => onChange(""))}
       placeholder={placeholder}
       className="flex-1 min-w-0 bg-transparent outline-none text-base text-slate-900 placeholder:text-slate-500"
     />
     {loading && (
       <Loader2 size={16} className="shrink-0 ml-2 animate-spin text-action" />
     )}
+    <ClearSearchButton
+      value={value}
+      onClear={() => onChange("")}
+      className="shrink-0 ml-1 -mr-1"
+      size={16}
+    />
   </div>
 );
 
@@ -480,12 +544,21 @@ const ContentList = ({
           {title} ({refs.length})
         </h4>
         {refs.length > 6 && (
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={t("app.filterContent")}
-            className="h-7 w-40 px-2 form-field text-xs"
-          />
+          <div className="relative">
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              onKeyDown={clearOnEscape(filter, () => setFilter(""))}
+              placeholder={t("app.filterContent")}
+              className="h-7 w-40 pl-2 pr-7 form-field text-xs"
+            />
+            <ClearSearchButton
+              value={filter}
+              onClear={() => setFilter("")}
+              size={12}
+              className="absolute right-1 top-1/2 -translate-y-1/2"
+            />
+          </div>
         )}
       </div>
       <ul className="max-h-[22rem] overflow-y-auto custom-scrollbar divide-y divide-slate-100 border border-slate-200 rounded-lg bg-white">
@@ -778,6 +851,10 @@ const AttachedForm = ({
   const t = useTranslation();
   const [def, setDef] = useState<FormDefinitionView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The answers may be put in place (edited cart line, request sent again)
+  // after this effect started: the defaults must be merged with the latest ones.
+  const latestValue = useRef(value);
+  latestValue.current = value;
 
   useEffect(() => {
     let cancelled = false;
@@ -812,7 +889,8 @@ const AttachedForm = ({
         if (f.defaultValue !== undefined && f.defaultValue !== "")
           defaults[f.key] = f.defaultValue;
       });
-      if (Object.keys(defaults).length > 0) onChange({ ...defaults, ...value });
+      if (Object.keys(defaults).length > 0)
+        onChange({ ...defaults, ...latestValue.current });
     })().catch((e) => !cancelled && setError(describeApiError(e)));
     return () => {
       cancelled = true;
@@ -1882,18 +1960,15 @@ const BeneficiarySelection = ({
                   <input
                     value={accessQuery}
                     onChange={(e) => setAccessQuery(e.target.value)}
+                    onKeyDown={clearOnEscape(accessQuery, () => setAccessQuery(""))}
                     placeholder={t("beneficiarySelection.searchAccessPlaceholder")}
                     className="w-full h-9 pl-9 pr-8 form-field text-sm text-slate-900"
                   />
-                  {accessQuery && (
-                    <button
-                      onClick={() => setAccessQuery("")}
-                      aria-label={t("app.dismiss")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      <X size={14} />
-                    </button>
-                  )}
+                  <ClearSearchButton
+                    value={accessQuery}
+                    onClear={() => setAccessQuery("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2"
+                  />
                 </div>
               </div>
 
@@ -3204,15 +3279,19 @@ const ReRequestDialog = ({
                         autoFocus
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
+                        onKeyDown={clearOnEscape(query, () => setQuery(""))}
                         placeholder={t("reRequest.searchPlaceholder")}
-                        className="form-field w-full py-2.5 pl-9 pr-4 text-sm text-slate-900"
+                        className="form-field w-full py-2.5 pl-9 pr-16 text-sm text-slate-900"
                       />
-                      {searching && (
-                        <Loader2
-                          size={16}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-action"
+                      <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                        {searching && (
+                          <Loader2 size={16} className="animate-spin text-action" />
+                        )}
+                        <ClearSearchButton
+                          value={query}
+                          onClear={() => setQuery("")}
                         />
-                      )}
+                      </div>
                     </div>
                     {results.length > 0 && (
                       <ul className="hz-card divide-y divide-slate-100 overflow-hidden">
@@ -3351,229 +3430,6 @@ const ReRequestDialog = ({
   );
 };
 
-/** Last reminder sent per request + approver (this session only). */
-const reminderSentAt = new Map<string, number>();
-
-interface ReminderApprover {
-  id: string;
-  name: string;
-}
-
-/** Individual approvers currently expected to decide (groups cannot be e-mailed). */
-const pendingApprovers = (req: AccessRequestStatus): ReminderApprover[] => {
-  if (req.state !== "EXECUTING") return [];
-  const found = new Map<string, ReminderApprover>();
-  (req.approvalDetails || []).forEach((appr) => {
-    if (appr.status !== "PENDING") return;
-    const owners = [
-      ...(((appr.currentOwners as any[]) || []) as any[]),
-      appr.currentOwner,
-    ];
-    owners.forEach((o: any) => {
-      if (o?.id && (o.type || "IDENTITY") === "IDENTITY") {
-        found.set(o.id, { id: o.id, name: o.name || o.id });
-      }
-    });
-  });
-  return [...found.values()];
-};
-
-/** Confirmation dialog: sends a reminder to the approvers who still have to decide. */
-const ReminderDialog = ({
-  request,
-  approvers,
-  onClose,
-}: {
-  request: AccessRequestStatus;
-  approvers: ReminderApprover[];
-  onClose: () => void;
-}) => {
-  const t = useTranslation();
-  const [selected, setSelected] = useState<string[]>(approvers.map((a) => a.id));
-  const [sending, setSending] = useState(false);
-  const [results, setResults] = useState<
-    Record<
-      string,
-      { ok: boolean; error?: string; processId?: string; step?: string }
-    >
-  >({});
-  const [, force] = useState(0);
-  const [comment, setComment] = useState("");
-  const { user } = usePlugin();
-  const typeText =
-    request.type === AccessItemType.ROLE
-      ? t("app.typeRole")
-      : request.type === AccessItemType.ENTITLEMENT
-        ? t("app.typeEntitlement")
-        : t("app.typeAccessProfile");
-
-  const send = async () => {
-    setSending(true);
-    const next: Record<
-      string,
-      { ok: boolean; error?: string; processId?: string; step?: string }
-    > = {};
-    for (const a of approvers.filter((x) => selected.includes(x.id))) {
-      try {
-        const processId = await SailPointService.sendApprovalReminder(
-          {
-            recipientId: a.id,
-            approverName: a.name,
-            senderName: user?.displayName || user?.name || "",
-            comment,
-            requestedFor: request.requestedFor?.name || "",
-            requester: request.requester?.name || "",
-            accessName: request.name,
-            accessType: typeText,
-            submitted: new Date(request.created).toLocaleDateString(),
-            requestId: request.accessRequestId,
-          },
-          (id) => {
-            // Shown as soon as the launcher answers, even if the next call fails.
-            next[a.id] = { ok: false, processId: id, step: "waitingForm" };
-            setResults({ ...next });
-          },
-        );
-        reminderSentAt.set(`${request.accessRequestId}:${a.id}`, Date.now());
-        next[a.id] = { ok: true, processId };
-      } catch (e) {
-        next[a.id] = {
-          ok: false,
-          error: describeApiError(e),
-          processId: (e as any)?.processId ?? next[a.id]?.processId,
-          step: (e as any)?.step ?? (next[a.id]?.processId ? "waitingForm" : "launching"),
-        };
-      }
-      setResults({ ...next });
-    }
-    setSending(false);
-    force((n) => n + 1);
-    // Everything went through: briefly show the confirmation, then close.
-    // On any failure the dialog stays open so the error can be read.
-    if (Object.values(next).every((r) => r.ok)) {
-      setTimeout(onClose, 1200);
-    }
-  };
-
-  const done = Object.keys(results).length > 0 && !sending;
-  return createPortal(
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
-      <div
-        className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm"
-        onClick={sending ? undefined : onClose}
-      />
-      <div className="hz-card relative w-[480px] max-w-full bg-white shadow-2xl flex flex-col">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="text-base font-semibold text-slate-900">
-            {t("reminder.title")}
-          </h3>
-          <button
-            onClick={onClose}
-            disabled={sending}
-            className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <div className="px-6 py-5 space-y-4">
-          <p className="text-sm text-slate-600">
-            {t("reminder.intro", request.name)}
-          </p>
-          <ul className="space-y-2">
-            {approvers.map((a) => {
-              const res = results[a.id];
-              const last = reminderSentAt.get(
-                `${request.accessRequestId}:${a.id}`,
-              );
-              return (
-                <li key={a.id} className="text-sm">
-                  <label className="flex items-center gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(a.id)}
-                      disabled={sending}
-                      onChange={(e) =>
-                        setSelected((cur) =>
-                          e.target.checked
-                            ? [...cur, a.id]
-                            : cur.filter((id) => id !== a.id),
-                        )
-                      }
-                    />
-                    <span className="font-semibold text-slate-800">{a.name}</span>
-                    {res?.ok && (
-                      <span className="text-emerald-600 text-xs font-semibold flex items-center gap-1">
-                        <Check size={14} /> {t("reminder.sent")}
-                      </span>
-                    )}
-                  </label>
-                  {!res && last && (
-                    <p className="text-xs text-amber-700 ml-7">
-                      {t("reminder.lastSent", new Date(last).toLocaleTimeString())}
-                    </p>
-                  )}
-                  {res?.processId && (
-                    <p className="text-xs text-slate-500 ml-7 break-all">
-                      {t("reminder.processId")}{" "}
-                      <span className="font-mono text-slate-700">{res.processId}</span>
-                    </p>
-                  )}
-                  {res && !res.ok && res.error && (
-                    <p className="text-xs text-red-600 ml-7 break-words">
-                      {t("reminder.failed")} {res.error}
-                      {res.step &&
-                        ` (${t(
-                          res.step === "launching"
-                            ? "reminder.stepLaunch"
-                            : res.step === "submittingForm"
-                              ? "reminder.stepConfigure"
-                              : res.step === "workflow"
-                                ? "reminder.stepWorkflow"
-                                : "reminder.stepWaitingForm",
-                        )})`}
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <label className="block text-sm font-semibold text-slate-800">
-            {t("reminder.commentLabel")}
-            <textarea
-              rows={3}
-              value={comment}
-              disabled={sending || done}
-              onChange={(e) => setComment(e.target.value)}
-              placeholder={t("reminder.commentPlaceholder")}
-              className="form-field w-full mt-2 py-2 px-3 text-sm font-normal text-slate-900 resize-none"
-            />
-          </label>
-        </div>
-        <div className="px-6 py-4 border-t border-slate-200 flex justify-end gap-3">
-          <button onClick={onClose} disabled={sending} className="btn-secondary">
-            {t(done ? "reRequest.close" : "reRequest.cancel")}
-          </button>
-          {!done && (
-            <button
-              onClick={send}
-              disabled={sending || selected.length === 0}
-              className="btn-primary"
-            >
-              {sending ? (
-                <Loader2 size={16} className="animate-spin" />
-              ) : (
-                <Send size={16} />
-              )}
-              {t(sending ? "reminder.sending" : "reminder.send")}
-            </button>
-          )}
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-};
-
 interface RequestDrawerProps {
   request: AccessRequestStatus;
   refreshing: boolean;
@@ -3581,6 +3437,8 @@ interface RequestDrawerProps {
   onRefresh: () => void;
   /** Called after a request was sent from the panel (reload the list). */
   onRequested: () => void;
+  /** Request again for somebody else through the standard request flow. */
+  onReplay?: (requests: AccessRequestStatus[]) => void;
 }
 
 /** Wide side panel: tracking on the left, request details on the right. */
@@ -3590,10 +3448,14 @@ const RequestDrawer = ({
   onClose,
   onRefresh,
   onRequested,
+  onReplay,
 }: RequestDrawerProps) => {
   const t = useTranslation();
   const [showReRequest, setShowReRequest] = useState(false);
   const [showReminder, setShowReminder] = useState(false);
+  const [showCancel, setShowCancel] = useState(false);
+  const { user: currentUser } = usePlugin();
+  const cancellable = canCancelRequest(request, currentUser?.id, isOrgAdmin());
   const reminderApprovers = pluginConfig.features.reminder
     ? pendingApprovers(request)
     : [];
@@ -3850,33 +3712,76 @@ const RequestDrawer = ({
           <p className="text-[11px] text-slate-400 font-mono break-all pt-1">
             {t("historyView.detailRequestId")} : {request.accessRequestId}
           </p>
+          {Object.entries(request.clientMetadata || {})
+            .filter(([k]) => !PLUGIN_META_KEYS.includes(k))
+            .map(([k, v]) => (
+            <p
+              key={k}
+              className="text-[11px] text-slate-400 font-mono break-all"
+            >
+              {k} : {v}
+            </p>
+          ))}
         </div>
       </div>
 
-      {reminderApprovers.length > 0 && (
-        <div className="px-8 py-4 border-t border-slate-200 bg-white flex justify-end">
-          <button
-            onClick={() => setShowReminder(true)}
-            className="btn-primary"
-          >
-            <Send size={16} />
-            {t("reminder.button")}
-          </button>
+      {(reminderApprovers.length > 0 || cancellable) && (
+        <div className="px-8 py-4 border-t border-slate-200 bg-white flex justify-end gap-3">
+          {cancellable && (
+            <button
+              onClick={() => setShowCancel(true)}
+              className="btn-secondary !text-red-600 !border-red-200 hover:!bg-red-50"
+            >
+              <Ban size={16} />
+              {t("cancelRequest.button")}
+            </button>
+          )}
+          {reminderApprovers.length > 0 && (
+            <button
+              onClick={() => setShowReminder(true)}
+              className="btn-primary"
+            >
+              <Send size={16} />
+              {t("reminder.button")}
+            </button>
+          )}
         </div>
       )}
 
       {showReminder && reminderApprovers.length > 0 && (
         <ReminderDialog
-          request={request}
-          approvers={reminderApprovers}
+          targets={[{ request, approvers: reminderApprovers }]}
           onClose={() => setShowReminder(false)}
+        />
+      )}
+
+      {showCancel && (
+        <CancelRequestsDialog
+          targets={[
+            {
+              accessRequestId: request.accessRequestId,
+              name: request.name,
+              requestedFor: request.requestedFor?.name,
+            },
+          ]}
+          onClose={() => setShowCancel(false)}
+          onDone={(ids) => {
+            if (ids.length > 0) {
+              onRequested();
+              onRefresh();
+            }
+          }}
         />
       )}
 
       {reRequestMode && (
         <div className="px-8 py-4 border-t border-slate-200 bg-white flex justify-end">
           <button
-            onClick={() => setShowReRequest(true)}
+            onClick={() =>
+              reRequestMode === "other" && onReplay
+                ? onReplay([request])
+                : setShowReRequest(true)
+            }
             className="btn-primary"
           >
             {reRequestMode === "retry" ? (
@@ -3905,6 +3810,371 @@ const RequestDrawer = ({
   );
 };
 
+/**
+ * Side panel of one request opened from another page (team follow-up): the
+ * request is re-read to be up to date, then shown as in "My requests".
+ */
+export const RequestPanelOverlay = ({
+  accessRequestId,
+  initial,
+  onClose,
+  onChanged,
+}: {
+  accessRequestId: string;
+  initial?: AccessRequestStatus;
+  onClose: () => void;
+  onChanged: () => void;
+}) => {
+  const t = useTranslation();
+  const [request, setRequest] = useState<AccessRequestStatus | undefined>(
+    initial,
+  );
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = async () => {
+    setRefreshing(true);
+    setError(null);
+    try {
+      const fresh = await SailPointService.getAccessRequestStatusById(
+        accessRequestId,
+      );
+      if (fresh) {
+        setRequest((prev) => ({
+          ...(fresh as AccessRequestStatus),
+          clientMetadata: fresh.clientMetadata || prev?.clientMetadata,
+        }));
+      }
+      else if (!initial) setError(t("teamTracking.requestNotFound"));
+    } catch (e) {
+      if (!initial) setError(describeApiError(e));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  useEffect(() => {
+    refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accessRequestId]);
+
+  return createPortal(
+    <>
+      <div
+        onClick={onClose}
+        className="fixed inset-0 bg-slate-950/40 backdrop-blur-sm z-[60]"
+      />
+      <div className="fixed right-0 top-0 h-full w-[1040px] max-w-full bg-white border-l border-slate-200 shadow-2xl z-[60] flex flex-col">
+        {request ? (
+          <RequestDrawer
+            key={request.accessRequestId}
+            request={request}
+            refreshing={refreshing}
+            onClose={onClose}
+            onRefresh={refresh}
+            onRequested={onChanged}
+          />
+        ) : (
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 text-slate-500 text-sm px-8 text-center">
+            {error ? (
+              <>
+                <p>{error}</p>
+                <button onClick={onClose} className="btn-secondary">
+                  {t("reRequest.close")}
+                </button>
+              </>
+            ) : (
+              <Loader2 size={24} className="animate-spin text-action" />
+            )}
+          </div>
+        )}
+      </div>
+    </>,
+    document.body,
+  );
+};
+
+// ---- Global requests (one submission = many requests) ----------------------
+
+const IN_PROGRESS_STATES = ["EXECUTING", "PROVISIONING_VERIFICATION_PENDING"];
+const PROBLEM_STATES = [
+  "REJECTED",
+  "PROVISIONING_FAILED",
+  "ERROR",
+  "NOT_ALL_ITEMS_PROVISIONED",
+];
+
+/** Metadata keys written by the plugin itself (not shown as tags). */
+const PLUGIN_META_KEYS = [BATCH_ID_KEY, BATCH_SIZE_KEY];
+/** Requests with the same metadata sent within this delay belong together. */
+const GROUP_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Requests that belong together: either sent by one submission of the plugin
+ * (same `irpBatchId`), or carrying the same metadata (for example the same
+ * application) from the same requester within a short time.
+ */
+interface RequestGroup {
+  id: string;
+  source: "plugin" | "metadata";
+  requests: AccessRequestStatus[];
+  /** Date of the first request of the group. */
+  created: string;
+  /** Metadata shared by the requests (without the plugin's own keys). */
+  metadata: Array<[string, string]>;
+}
+
+type HistoryRow =
+  | { kind: "single"; request: AccessRequestStatus }
+  | { kind: "batch"; group: RequestGroup };
+
+const batchIdOf = (r: AccessRequestStatus) =>
+  r.clientMetadata?.[BATCH_ID_KEY] || "";
+
+const metadataEntries = (r: AccessRequestStatus): Array<[string, string]> =>
+  Object.entries(r.clientMetadata || {})
+    .filter(
+      ([k, v]) =>
+        !PLUGIN_META_KEYS.includes(k) && v !== null && v !== undefined && v !== "",
+    )
+    .map(([k, v]): [string, string] => [k, String(v)])
+    .sort(([a], [b]) => a.localeCompare(b));
+
+/** Readable title of a group of requests sharing the same metadata. */
+const groupAppName = (group: RequestGroup) =>
+  group.metadata.find(([k]) => k === "requestedAppName")?.[1] || "";
+
+/**
+ * Groups the requests that share a batch id or the same metadata (newest first,
+ * a group takes the place of its newest request). A group with a single request
+ * stays a request.
+ */
+const groupRequests = (sorted: AccessRequestStatus[]): HistoryRow[] => {
+  // 1. Attach every request to a group key.
+  const keyOf = new Map<string, string>();
+  const chains = new Map<string, { key: string; last: number }>();
+  sorted.forEach((r) => {
+    const batch = batchIdOf(r);
+    if (batch) {
+      keyOf.set(r.accessRequestId, `irp:${batch}`);
+      return;
+    }
+    const entries = metadataEntries(r);
+    if (entries.length === 0) return;
+    const signature = `${r.requester?.id}|${JSON.stringify(entries)}`;
+    const time = new Date(r.created).getTime();
+    const chain = chains.get(signature);
+    if (chain && Math.abs(chain.last - time) <= GROUP_WINDOW_MS) {
+      chain.last = time;
+      keyOf.set(r.accessRequestId, chain.key);
+    } else {
+      const key = `meta:${signature}:${r.accessRequestId}`;
+      chains.set(signature, { key, last: time });
+      keyOf.set(r.accessRequestId, key);
+    }
+  });
+  const counts = new Map<string, number>();
+  keyOf.forEach((key) => counts.set(key, (counts.get(key) || 0) + 1));
+
+  // 2. Build the rows: a group takes the place of its first request.
+  const rows: HistoryRow[] = [];
+  const groups = new Map<string, RequestGroup>();
+  sorted.forEach((request) => {
+    const key = keyOf.get(request.accessRequestId);
+    if (!key || (counts.get(key) || 0) < 2) {
+      rows.push({ kind: "single", request });
+      return;
+    }
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        id: key.startsWith("irp:") ? key.slice(4) : "",
+        source: key.startsWith("irp:") ? "plugin" : "metadata",
+        requests: [],
+        created: request.created,
+        metadata: metadataEntries(request),
+      };
+      groups.set(key, group);
+      rows.push({ kind: "batch", group });
+    }
+    group.requests.push(request);
+  });
+  // A metadata group is identified by its oldest request.
+  groups.forEach((group) => {
+    if (!group.id) {
+      group.id = `meta:${group.requests[group.requests.length - 1].accessRequestId}`;
+    }
+  });
+  return rows;
+};
+
+/** Progress chips of a global request: how many are done / running / failed / cancelled. */
+const batchStats = (requests: AccessRequestStatus[]) => {
+  const count = (pred: (state: string) => boolean) =>
+    requests.filter((r) => pred(r.state)).length;
+  return [
+    {
+      key: "completed",
+      count: count((st) => st === "REQUEST_COMPLETED"),
+      tone: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    },
+    {
+      key: "progress",
+      count: count((st) => IN_PROGRESS_STATES.includes(st)),
+      tone: "bg-blue-50 text-blue-700 border-blue-200",
+    },
+    {
+      key: "problem",
+      count: count((st) => PROBLEM_STATES.includes(st)),
+      tone: "bg-red-50 text-red-700 border-red-200",
+    },
+    {
+      key: "cancelled",
+      count: count((st) => st === "CANCELLED" || st === "TERMINATED"),
+      tone: "bg-slate-100 text-slate-600 border-slate-200",
+    },
+  ].filter((st) => st.count > 0);
+};
+
+/** One request per distinct access of a group (grant requests only). */
+const batchGrantRequests = (requests: AccessRequestStatus[]) => {
+  const seen = new Set<string>();
+  return requests.filter((r) => {
+    if (!r.id || r.requestType === "REVOKE_ACCESS") return false;
+    const key = `${r.type}:${r.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+/** The `clientMetadata` of a request, as small key/value chips. */
+const MetadataChips = ({
+  metadata,
+}: {
+  metadata?: Record<string, string> | null;
+}) => {
+  const entries = Object.entries(metadata || {}).filter(
+    ([k]) => !PLUGIN_META_KEYS.includes(k),
+  );
+  if (entries.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1 mt-1.5">
+      {entries.map(([k, v]) => (
+        <span
+          key={k}
+          title={`${k} = ${v}`}
+          className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border border-slate-200 bg-slate-50"
+        >
+          <span className="text-slate-400">{k}</span>
+          <span className="text-slate-700">
+            {v.length > 14 ? `${v.slice(0, 8)}…` : v}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+};
+
+/** Asks for the name of a favorite (new one, or rename). */
+const FavoriteNameDialog = ({
+  initial,
+  rename,
+  onSave,
+  onClose,
+}: {
+  initial: string;
+  rename: boolean;
+  onSave: (name: string) => void;
+  onClose: () => void;
+}) => {
+  const t = useTranslation();
+  const [name, setName] = useState(initial);
+  const submit = () => onSave(name.trim() || initial);
+  return createPortal(
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+      <div
+        className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm"
+        onClick={onClose}
+      />
+      <div className="hz-card relative w-[460px] max-w-full flex flex-col overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+          <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+            <Star size={18} className="fill-amber-400 text-amber-500" />
+            {t(rename ? "historyView.favoriteRename" : "historyView.favoriteNameTitle")}
+          </h3>
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-400 hover:text-slate-600 cursor-pointer"
+          >
+            <X size={20} />
+          </button>
+        </div>
+        <div className="px-6 py-5">
+          <label className="block text-sm font-semibold text-slate-800">
+            {t("historyView.favoriteNameLabel")}
+            <input
+              autoFocus
+              type="text"
+              value={name}
+              maxLength={120}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submit();
+                if (e.key === "Escape") onClose();
+              }}
+              placeholder={t("historyView.favoriteNamePlaceholder")}
+              className="form-field w-full mt-2 py-2 px-3 text-sm font-normal text-slate-900"
+            />
+          </label>
+        </div>
+        <div className="px-6 py-4 border-t border-slate-200 flex justify-end gap-3">
+          <button onClick={onClose} className="btn-secondary">
+            {t("historyView.favoriteCancel")}
+          </button>
+          <button onClick={submit} className="btn-primary">
+            {t("historyView.favoriteSave")}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+};
+
+const FavoriteStar = ({
+  active,
+  onToggle,
+}: {
+  active: boolean;
+  onToggle: () => void;
+}) => {
+  const t = useTranslation();
+  const label = t(active ? "historyView.favoriteRemove" : "historyView.favoriteAdd");
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle();
+      }}
+      className="p-1.5 rounded-full hover:bg-slate-100 transition-colors cursor-pointer"
+    >
+      <Star
+        size={17}
+        className={
+          active
+            ? "fill-amber-400 text-amber-500"
+            : "text-slate-300 hover:text-amber-500"
+        }
+      />
+    </button>
+  );
+};
+
 interface HistoryViewProps {
   requests: AccessRequestStatus[];
   isLoading: boolean;
@@ -3913,6 +4183,8 @@ interface HistoryViewProps {
   filters: RequestListFilters;
   onFiltersChange: (filters: RequestListFilters) => void;
   setView: (view: ViewState) => void;
+  /** Request again through the standard flow (cart pre-filled). */
+  onReplay: (requests: AccessRequestStatus[]) => Promise<void>;
 }
 
 const HistoryView = ({
@@ -3923,6 +4195,7 @@ const HistoryView = ({
   filters,
   onFiltersChange,
   setView,
+  onReplay,
 }: HistoryViewProps) => {
   const t = useTranslation();
   const [statusFilter, setStatusFilter] = useState<string>("All");
@@ -3935,6 +4208,72 @@ const HistoryView = ({
     null,
   );
   const [refreshingId, setRefreshingId] = useState<string | null>(null);
+
+  // Favorites (kept in the browser, per user).
+  const { user: favUser } = usePlugin();
+  const [favorites, setFavorites] = useState<Favorite[]>(() =>
+    loadFavorites(favUser?.id),
+  );
+  useEffect(() => {
+    setFavorites(loadFavorites(favUser?.id));
+  }, [favUser?.id]);
+  const [showFavorites, setShowFavorites] = useState(false);
+  const [expandedFavorites, setExpandedFavorites] = useState<Set<string>>(
+    new Set(),
+  );
+  const [replaying, setReplaying] = useState<string | null>(null);
+  const replay = async (key: string, source: AccessRequestStatus[]) => {
+    setReplaying(key);
+    try {
+      await onReplay(source);
+    } finally {
+      setReplaying(null);
+    }
+  };
+  const favoriteKeys = new Set(favorites.map((f) => f.key));
+  const [favoriteDraft, setFavoriteDraft] = useState<{
+    key: string;
+    kind: Favorite["kind"];
+    requests: AccessRequestStatus[];
+    name: string;
+    rename: boolean;
+  } | null>(null);
+  const persistFavorites = (next: Favorite[]) => {
+    setFavorites(next);
+    saveFavorites(favUser?.id, next);
+  };
+  /** Star click: removes a favorite, or asks for the name of a new one. */
+  const toggleFavorite = (
+    key: string,
+    kind: Favorite["kind"],
+    source: AccessRequestStatus[],
+    defaultName: string,
+  ) => {
+    if (favoriteKeys.has(key)) {
+      persistFavorites(favorites.filter((f) => f.key !== key));
+      return;
+    }
+    setFavoriteDraft({
+      key,
+      kind,
+      requests: batchGrantRequests(source).map(slimRequest),
+      name: defaultName,
+      rename: false,
+    });
+  };
+  const saveFavoriteDraft = (name: string) => {
+    if (!favoriteDraft) return;
+    const { key, kind, requests: snapshot, rename } = favoriteDraft;
+    persistFavorites(
+      rename
+        ? favorites.map((f) => (f.key === key ? { ...f, name } : f))
+        : [
+            { key, kind, name, saved: new Date().toISOString(), requests: snapshot },
+            ...favorites.filter((f) => f.key !== key),
+          ],
+    );
+    setFavoriteDraft(null);
+  };
 
   const selectedRequest = requests.find(
     (r) => r.accessRequestId === selectedRequestId,
@@ -3975,12 +4314,567 @@ const HistoryView = ({
     .sort(
       (a, b) => new Date(b.created).getTime() - new Date(a.created).getTime(),
     );
+  const historyRows = groupRequests(filteredRequests);
+
+  const renderRequestRow = (req: AccessRequestStatus, nested: boolean) => {
+    const isSelected = selectedRequestId === req.accessRequestId;
+    return (
+      <motion.div
+        layout
+        initial={{ opacity: 0, y: 3 }}
+        animate={{ opacity: 1, y: 0 }}
+        key={req.accessRequestId}
+        onClick={() => openRequest(req.accessRequestId)}
+        className={`hz-card p-4 rounded cursor-pointer transition-all ${
+          isSelected
+            ? "bg-indigo-50/50 border-indigo-300 shadow-sm"
+            : "hover:bg-slate-50/50"
+        }`}
+      >
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <div
+              className={`${nested ? "w-10 h-10" : "w-12 h-12"} rounded-xl flex items-center justify-center text-white font-semibold shrink-0 ${
+                req.type === AccessItemType.ROLE
+                  ? "bg-action"
+                  : req.type === AccessItemType.ENTITLEMENT
+                    ? "bg-emerald-600"
+                    : "bg-amber-600"
+              }`}
+            >
+              {req.name.charAt(0)}
+            </div>
+            <div className="min-w-0">
+              <h4 className="text-sm leading-tight font-semibold text-slate-800">
+                {req.name}
+              </h4>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
+                <span className="text-xs text-slate-500 font-mono">
+                  #{req.accessRequestId.slice(0, 8)}
+                </span>
+                <div className="w-1 h-1 rounded-full bg-slate-300" />
+                <span className="text-xs text-slate-500">
+                  {t("historyView.for")}{" "}
+                  <span className="text-slate-800 font-semibold">
+                    {req.requestedFor.name}
+                  </span>
+                </span>
+              </div>
+              {!nested && <MetadataChips metadata={req.clientMetadata} />}
+            </div>
+          </div>
+          <div className="text-right flex flex-col items-end shrink-0">
+            <div className="flex items-center gap-2">
+              {batchGrantRequests([req]).length > 0 && (
+                <FavoriteStar
+                  active={favoriteKeys.has(
+                    singleFavoriteKey(req.accessRequestId),
+                  )}
+                  onToggle={() =>
+                    toggleFavorite(
+                      singleFavoriteKey(req.accessRequestId),
+                      "single",
+                      [req],
+                      req.name,
+                    )
+                  }
+                />
+              )}
+              <RequestStatusBadge state={req.state} />
+            </div>
+            <p className="text-xs text-slate-400 mt-1 font-mono">
+              {new Date(req.created).toLocaleDateString()}
+            </p>
+          </div>
+        </div>
+      </motion.div>
+    );
+  };
+
+  const [expandedBatches, setExpandedBatches] = useState<Set<string>>(new Set());
+  const toggleBatch = (id: string) =>
+    setExpandedBatches((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  /** Title of a group: the global request, the application, or the plain count. */
+  const groupTitle = (group: RequestGroup) => {
+    if (group.source === "plugin")
+      return t("historyView.batchTitle", group.requests.length);
+    const app = groupAppName(group);
+    return app
+      ? t("historyView.groupApp", app, group.requests.length)
+      : t("historyView.groupMeta", group.requests.length);
+  };
+
+  const [cancelGroup, setCancelGroup] = useState<CancelTarget[] | null>(null);
+
+  /**
+   * A stack of tiles (a group of requests): a click spreads the tiles out and
+   * stacks them again. Can be a favorite (one person only), replayed or
+   * cancelled as a whole.
+   */
+  const renderStack = (o: {
+    key: string;
+    title: string;
+    requests: AccessRequestStatus[];
+    showPeople: boolean;
+    metadata?: Record<string, string> | null;
+    favoriteKey?: string;
+    icon?: ReactNode;
+    children: ReactNode;
+  }) => {
+    const open = expandedBatches.has(o.key);
+    const stats = batchStats(o.requests);
+    const people = Array.from(
+      new Set(o.requests.map((r) => r.requestedFor?.name).filter(Boolean)),
+    );
+    const canRepeat = batchGrantRequests(o.requests).length > 0;
+    const cancellable = o.requests.filter((r) =>
+      canCancelRequest(r, favUser?.id, isOrgAdmin()),
+    );
+    const names = Array.from(new Set(o.requests.map((r) => r.name)));
+    const created = o.requests.reduce(
+      (latest, r) => (r.created > latest ? r.created : latest),
+      o.requests[0].created,
+    );
+    return (
+      <div key={o.key} className={`relative ${open ? "" : "pb-3"}`}>
+        {!open && (
+          <>
+            <div
+              aria-hidden
+              className="hz-card rounded absolute inset-x-6 top-4 bottom-0 opacity-50"
+            />
+            <div
+              aria-hidden
+              className="hz-card rounded absolute inset-x-3 top-2 bottom-1.5 opacity-80"
+            />
+          </>
+        )}
+        <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={open}
+          onClick={() => toggleBatch(o.key)}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              toggleBatch(o.key);
+            }
+          }}
+          className="hz-card relative p-4 rounded cursor-pointer hover:bg-slate-50/50 transition-colors"
+        >
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-4 min-w-0 flex-1">
+              <div className="relative w-12 h-12 rounded-xl flex items-center justify-center bg-slate-700 text-white shrink-0">
+                {o.icon ?? <Layers size={20} />}
+                <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-action text-white text-[11px] font-semibold flex items-center justify-center ring-2 ring-white">
+                  {o.requests.length}
+                </span>
+              </div>
+              <div className="min-w-0">
+                <h4 className="text-sm font-semibold text-slate-900 leading-tight flex items-center gap-1.5">
+                  {o.title}
+                  <ChevronDown
+                    size={16}
+                    className={`text-slate-400 transition-transform ${open ? "rotate-180" : ""}`}
+                  />
+                </h4>
+                <p className="text-xs text-slate-600 mt-1 truncate">
+                  {names.slice(0, 3).join(" · ")}
+                  {names.length > 3 ? ` · +${names.length - 3}` : ""}
+                </p>
+                {o.showPeople && (
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {t("historyView.for")}{" "}
+                    <span className="text-slate-800 font-semibold">
+                      {people.slice(0, 2).join(", ")}
+                      {people.length > 2 ? ` +${people.length - 2}` : ""}
+                    </span>
+                  </p>
+                )}
+                <MetadataChips metadata={o.metadata} />
+              </div>
+            </div>
+            <div className="text-right flex flex-col items-end gap-1.5 shrink-0">
+              <div className="flex items-center gap-2">
+                {o.favoriteKey && canRepeat && (
+                  <FavoriteStar
+                    active={favoriteKeys.has(o.favoriteKey)}
+                    onToggle={() =>
+                      toggleFavorite(
+                        o.favoriteKey!,
+                        "batch",
+                        o.requests,
+                        o.title,
+                      )
+                    }
+                  />
+                )}
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {stats.map((st) => (
+                    <span
+                      key={st.key}
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-md border ${st.tone}`}
+                    >
+                      {t(`historyView.batch_${st.key}`, st.count)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              <p className="text-xs text-slate-400 font-mono">
+                {new Date(created).toLocaleDateString()}
+              </p>
+              <div className="flex items-center gap-2">
+                {cancellable.length > 0 && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCancelGroup(
+                        cancellable.map((r) => ({
+                          accessRequestId: r.accessRequestId,
+                          name: r.name,
+                          requestedFor: r.requestedFor?.name,
+                        })),
+                      );
+                    }}
+                    className="btn-secondary !py-1 !px-2.5 !text-xs !text-red-600 !border-red-200 hover:!bg-red-50"
+                  >
+                    <Ban size={13} />
+                    {t("historyView.groupCancel", cancellable.length)}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+        <AnimatePresence initial={false}>
+          {open && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2 }}
+              className="overflow-hidden"
+            >
+              <div className="ml-6 pl-4 mt-2 border-l-2 border-slate-200 space-y-2">
+                {o.children}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    );
+  };
+
+  const requestRows = (requests: AccessRequestStatus[]) =>
+    requests.map((req, i) => (
+      <motion.div
+        key={req.accessRequestId}
+        initial={{ opacity: 0, y: -12 * (i + 1) }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.2, delay: i * 0.03 }}
+      >
+        {renderRequestRow(req, true)}
+      </motion.div>
+    ));
+
+  /**
+   * A group of requests sent together. With several beneficiaries it is a
+   * parent stack of one stack per person; a person's stack (or the whole group
+   * when there is only one person) can be a favorite.
+   */
+  const renderBatch = (group: RequestGroup) => {
+    const byPerson = new Map<string, AccessRequestStatus[]>();
+    group.requests.forEach((r) => {
+      const id = r.requestedFor?.id || r.requestedFor?.name || "";
+      byPerson.set(id, [...(byPerson.get(id) || []), r]);
+    });
+    if (byPerson.size <= 1) {
+      return renderStack({
+        key: group.id,
+        title: groupTitle(group),
+        requests: group.requests,
+        showPeople: true,
+        metadata: group.requests[0]?.clientMetadata,
+        favoriteKey: batchFavoriteKey(group.id),
+        children: requestRows(group.requests),
+      });
+    }
+    return renderStack({
+      key: group.id,
+      title: groupTitle(group),
+      requests: group.requests,
+      showPeople: true,
+      metadata: group.requests[0]?.clientMetadata,
+      children: Array.from(byPerson.entries()).map(([personId, list]) =>
+        list.length === 1
+          ? requestRows(list)
+          : renderStack({
+              key: `${group.id}:${personId}`,
+              title: t(
+                "historyView.groupPerson",
+                list[0].requestedFor?.name || "",
+                list.length,
+              ),
+              requests: list,
+              showPeople: false,
+              favoriteKey: batchFavoriteKey(`${group.id}:${personId}`),
+              icon: <UserCheck size={20} />,
+              children: requestRows(list),
+            }),
+      ),
+    });
+  };
+
+  const favoriteNeedle = searchText.trim().toLowerCase();
+  const visibleFavorites = favorites.filter(
+    (f) =>
+      !favoriteNeedle ||
+      (f.name || "").toLowerCase().includes(favoriteNeedle) ||
+      f.requests.some((r) => (r.name || "").toLowerCase().includes(favoriteNeedle)),
+  );
+
+  const accessTypeLabel = (type: AccessItemType) =>
+    type === AccessItemType.ROLE
+      ? t("historyView.typeRole")
+      : type === AccessItemType.ENTITLEMENT
+        ? t("historyView.typeEntitlement")
+        : t("historyView.typeAccessProfile");
+
+  /** What was asked for each access of a favorite (dates, comment, dimensions, form). */
+  const renderFavoriteContent = (fav: Favorite) => (
+    <div className="mt-4 pt-4 border-t border-slate-100 space-y-3">
+      {fav.requests.map((r) => {
+        const start = toDateInput(r.startDate);
+        const end = toDateInput(r.removeDate);
+        const endExpired = !!end && !futureDateInput(r.removeDate);
+        const dims = r.accessRequestContext?.contextAttributes || [];
+        const formEntries = flattenRequestForm(r.form).filter((e) => e.value);
+        const comment = r.requesterComment?.comment;
+        const rows: Array<{ label: string; value: ReactNode }> = [];
+        if (start) rows.push({ label: t("reRequest.startDate"), value: start });
+        if (end)
+          rows.push({
+            label: t("reRequest.endDate"),
+            value: (
+              <>
+                {end}
+                {endExpired && (
+                  <span className="ml-2 text-amber-700">
+                    ({t("historyView.favoriteEndExpired")})
+                  </span>
+                )}
+              </>
+            ),
+          });
+        if (comment)
+          rows.push({ label: t("reRequest.commentLabel"), value: comment });
+        dims.forEach((d) =>
+          rows.push({
+            label: d.attribute,
+            value: Array.isArray(d.value) ? d.value.join(", ") : String(d.value),
+          }),
+        );
+        return (
+          <div
+            key={`${r.type}:${r.id}`}
+            className="rounded-lg border border-slate-200 bg-slate-50/60 p-3"
+          >
+            <p className="text-sm font-semibold text-slate-800">
+              {r.name}
+              <span className="ml-2 text-xs font-normal text-slate-500">
+                {accessTypeLabel(r.type)}
+              </span>
+            </p>
+            {rows.length === 0 && formEntries.length === 0 ? (
+              <p className="text-xs text-slate-500 italic mt-1">
+                {t("historyView.favoriteNoCriteria")}
+              </p>
+            ) : (
+              <dl className="mt-2 space-y-1">
+                {rows.map((row, i) => (
+                  <div
+                    key={`${row.label}-${i}`}
+                    className="grid grid-cols-[9rem_1fr] gap-3 text-xs"
+                  >
+                    <dt className="font-semibold text-slate-500">{row.label}</dt>
+                    <dd className="text-slate-800 whitespace-pre-wrap break-words">
+                      {row.value}
+                    </dd>
+                  </div>
+                ))}
+                {formEntries.length > 0 && (
+                  <div className="pt-2 mt-2 border-t border-slate-200 space-y-1">
+                    <p className="text-xs font-semibold text-slate-700">
+                      {t("reRequest.formLabel")}
+                    </p>
+                    {formEntries.map((e) => (
+                      <div
+                        key={e.key}
+                        className="grid grid-cols-[9rem_1fr] gap-3 text-xs"
+                      >
+                        <dt className="font-semibold text-slate-500">{e.label}</dt>
+                        <dd className="text-slate-800 whitespace-pre-wrap break-words">
+                          {e.value}
+                        </dd>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </dl>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  /** A saved request (single access or global request) that can be sent again. */
+  const renderFavorite = (fav: Favorite) => {
+    const first = fav.requests[0];
+    if (!first) return null;
+    const isBatch = fav.kind === "batch" && fav.requests.length > 1;
+    const shown = fav.requests.slice(0, 4);
+    const open = expandedFavorites.has(fav.key);
+    const toggleOpen = () =>
+      setExpandedFavorites((cur) => {
+        const next = new Set(cur);
+        if (next.has(fav.key)) next.delete(fav.key);
+        else next.add(fav.key);
+        return next;
+      });
+    return (
+      <div key={fav.key} className="hz-card p-4 rounded">
+        <div className="flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={toggleOpen}
+            aria-expanded={open}
+            className="flex items-center gap-4 min-w-0 flex-1 text-left cursor-pointer"
+          >
+            <div
+              className={`w-12 h-12 rounded-xl flex items-center justify-center text-white font-semibold shrink-0 ${
+                isBatch
+                  ? "bg-slate-700"
+                  : first.type === AccessItemType.ROLE
+                    ? "bg-action"
+                    : first.type === AccessItemType.ENTITLEMENT
+                      ? "bg-emerald-600"
+                      : "bg-amber-600"
+              }`}
+            >
+              {isBatch ? <Layers size={20} /> : first.name.charAt(0)}
+            </div>
+            <div className="min-w-0">
+              <h4 className="text-sm font-semibold text-slate-900 leading-tight flex items-center gap-1.5">
+                {fav.name ||
+                  (isBatch
+                    ? t("historyView.batchTitle", fav.requests.length)
+                    : first.name)}
+                <ChevronDown
+                  size={16}
+                  className={`text-slate-400 transition-transform ${open ? "rotate-180" : ""}`}
+                />
+              </h4>
+              {!isBatch && fav.name && fav.name !== first.name && (
+                <p className="text-xs text-slate-600 mt-1 truncate">
+                  {first.name}
+                </p>
+              )}
+              {isBatch && (
+                <p className="text-xs text-slate-600 mt-1 truncate">
+                  {shown.map((r) => r.name).join(" · ")}
+                  {fav.requests.length > shown.length
+                    ? ` · +${fav.requests.length - shown.length}`
+                    : ""}
+                </p>
+              )}
+              <p className="text-xs text-slate-500 mt-1">
+                {t("historyView.favoriteSaved")}{" "}
+                <span className="text-slate-800 font-semibold">
+                  {first.requestedFor?.name}
+                </span>{" "}
+                · {new Date(fav.saved).toLocaleDateString()}
+              </p>
+            </div>
+          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              title={t("historyView.favoriteRename")}
+              aria-label={t("historyView.favoriteRename")}
+              onClick={() =>
+                setFavoriteDraft({
+                  key: fav.key,
+                  kind: fav.kind,
+                  requests: fav.requests,
+                  name:
+                    fav.name ||
+                    (isBatch
+                      ? t("historyView.batchTitle", fav.requests.length)
+                      : first.name),
+                  rename: true,
+                })
+              }
+              className="p-1.5 rounded-full hover:bg-slate-100 transition-colors text-slate-400 hover:text-slate-600 cursor-pointer"
+            >
+              <Pencil size={16} />
+            </button>
+            <FavoriteStar
+              active
+              onToggle={() =>
+                toggleFavorite(fav.key, fav.kind, fav.requests, "")
+              }
+            />
+            {pluginConfig.features.reRequest && (
+              <button
+                onClick={() => replay(fav.key, fav.requests)}
+                disabled={replaying !== null}
+                className="btn-secondary !py-1.5 !text-xs"
+              >
+                {replaying === fav.key ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Users size={14} />
+                )}
+                {t("historyView.favoriteReplay")}
+              </button>
+            )}
+          </div>
+        </div>
+        {open && renderFavoriteContent(fav)}
+      </div>
+    );
+  };
 
   return (
     <div className="max-w-6xl mx-auto py-10 px-6 flex gap-6 animate-in fade-in duration-300">
       {/* Sidebar Filters */}
       <aside className="w-64 flex-shrink-0 animate-in fade-in slide-in-from-left-4 duration-500">
         <div className="hz-card p-5 space-y-6 sticky top-20">
+          <button
+            onClick={() => setShowFavorites((v) => !v)}
+            aria-pressed={showFavorites}
+            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
+              showFavorites
+                ? "bg-action text-white shadow-sm"
+                : "text-slate-500 hover:bg-slate-50 hover:text-slate-900"
+            }`}
+          >
+            <Star
+              size={15}
+              className={showFavorites ? "fill-white" : "fill-amber-400 text-amber-500"}
+            />
+            <span className="flex-1 text-left">{t("historyView.favorites")}</span>
+            <span className="text-xs opacity-80">{favorites.length}</span>
+          </button>
+
           <div>
             <h3 className="text-sm font-semibold text-slate-800 mb-4 px-1">
               {t("historyView.filterStatus")}
@@ -3997,7 +4891,10 @@ const HistoryView = ({
               ].map((status) => (
                 <button
                   key={status}
-                  onClick={() => setStatusFilter(status)}
+                  onClick={() => {
+                    setStatusFilter(status);
+                    setShowFavorites(false);
+                  }}
                   className={`w-full text-left px-3 py-2 rounded-lg text-sm font-semibold transition-all ${
                     statusFilter === status
                       ? "bg-action text-white shadow-sm"
@@ -4101,7 +4998,7 @@ const HistoryView = ({
               {t("historyView.historySubtitle")}
             </p>
           </div>
-          <div className="flex gap-4">
+          <div className="flex items-center gap-4">
             <button
               onClick={onRefresh}
               title={t("historyView.refresh")}
@@ -4126,7 +5023,14 @@ const HistoryView = ({
               placeholder={t("historyView.searchBeneficiaryPlaceholder")}
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              className="form-field w-full py-2.5 pl-10 pr-4 text-sm text-slate-900"
+              onKeyDown={clearOnEscape(searchText, () => setSearchText(""))}
+              className="form-field w-full py-2.5 pl-10 pr-10 text-sm text-slate-900"
+            />
+            <ClearSearchButton
+              value={searchText}
+              onClear={() => setSearchText("")}
+              size={16}
+              className="absolute right-2 top-1/2 -translate-y-1/2"
             />
           </div>
 
@@ -4140,65 +5044,25 @@ const HistoryView = ({
                     className="h-20 bg-white border border-slate-100 rounded animate-pulse"
                   />
                 ))
+            ) : showFavorites ? (
+              visibleFavorites.length > 0 ? (
+                visibleFavorites.map(renderFavorite)
+              ) : (
+                <div className="text-center py-16">
+                  <div className="w-12 h-12 bg-slate-50 border border-slate-150 rounded-full flex items-center justify-center text-slate-400 mx-auto mb-3">
+                    <Star size={22} />
+                  </div>
+                  <p className="text-slate-500 italic text-xs">
+                    {t("historyView.favoritesEmpty")}
+                  </p>
+                </div>
+              )
             ) : filteredRequests.length > 0 ? (
-              filteredRequests.map((req) => {
-                const isSelected = selectedRequestId === req.accessRequestId;
-                return (
-                  <motion.div
-                    layout
-                    initial={{ opacity: 0, y: 3 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    key={req.accessRequestId}
-                    onClick={() => openRequest(req.accessRequestId)}
-                    className={`hz-card p-4 rounded cursor-pointer transition-all ${
-                      isSelected
-                        ? "bg-indigo-50/50 border-indigo-300 shadow-sm"
-                        : "hover:bg-slate-50/50"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-4">
-                        <div
-                          className={`w-12 h-12 rounded-xl flex items-center justify-center text-white font-semibold ${
-                            req.type === AccessItemType.ROLE
-                              ? "bg-action"
-                              : req.type === AccessItemType.ENTITLEMENT
-                                ? "bg-emerald-600"
-                                : "bg-amber-600"
-                          }`}
-                        >
-                          {req.name.charAt(0)}
-                        </div>
-                        <div>
-                          <h4
-                            className={`text-sm leading-tight ${isSelected ? "font-semibold text-slate-900" : "font-semibold text-slate-800"}`}
-                          >
-                            {req.name}
-                          </h4>
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1">
-                            <span className="text-xs text-slate-500 font-mono">
-                              #{req.accessRequestId.slice(0, 8)}
-                            </span>
-                            <div className="w-1 h-1 rounded-full bg-slate-300" />
-                            <span className="text-xs text-slate-500">
-                              {t("historyView.for")}{" "}
-                              <span className="text-slate-800 font-semibold">
-                                {req.requestedFor.name}
-                              </span>
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="text-right flex flex-col items-end">
-                        <RequestStatusBadge state={req.state} />
-                        <p className="text-xs text-slate-400 mt-1 font-mono">
-                          {new Date(req.created).toLocaleDateString()}
-                        </p>
-                      </div>
-                    </div>
-                  </motion.div>
-                );
-              })
+              historyRows.map((row) =>
+                row.kind === "single"
+                  ? renderRequestRow(row.request, false)
+                  : renderBatch(row.group),
+              )
             ) : (
               <div className="text-center py-16">
                 <div className="w-12 h-12 bg-slate-50 border border-slate-150 rounded-full flex items-center justify-center text-slate-400 mx-auto mb-3">
@@ -4212,6 +5076,25 @@ const HistoryView = ({
           </div>
         </div>
       </div>
+
+      {cancelGroup && (
+        <CancelRequestsDialog
+          targets={cancelGroup}
+          onClose={() => setCancelGroup(null)}
+          onDone={(ids) => {
+            if (ids.length > 0) onRefresh();
+          }}
+        />
+      )}
+
+      {favoriteDraft && (
+        <FavoriteNameDialog
+          initial={favoriteDraft.name}
+          rename={favoriteDraft.rename}
+          onSave={saveFavoriteDraft}
+          onClose={() => setFavoriteDraft(null)}
+        />
+      )}
 
       {/* Side panel: request tracking */}
       <AnimatePresence>
@@ -4235,6 +5118,7 @@ const HistoryView = ({
                 key={selectedRequest.accessRequestId}
                 request={selectedRequest}
                 refreshing={refreshingId === selectedRequest.accessRequestId}
+                onReplay={(reqs) => replay(`req-${reqs[0]?.accessRequestId}`, reqs)}
                 onClose={() => setSelectedRequestId(null)}
                 onRefresh={() => openRequest(selectedRequest.accessRequestId)}
                 onRequested={onRefresh}
@@ -4463,16 +5347,93 @@ const ApplicationsCatalog = ({
 };
 
 /** One cart line: summary, with the details given during the request on demand. */
+/** What a cart line still misses before it can be sent (same rules as the request panel). */
+const cartLineIssues = (line: PendingRequest, t: Translator): string[] => {
+  const { item, values } = line;
+  const cfg = item.requestConfig;
+  const empty = (v: unknown) =>
+    v === undefined || v === null || v === "" ||
+    (Array.isArray(v) && v.length === 0);
+  const today = new Date().toISOString().split("T")[0];
+  const issues: string[] = [];
+  if (cfg?.commentsRequired && !values.comment?.trim())
+    issues.push(t("app.commentLabel"));
+  if (cfg?.requireEndDate && !values.endDate)
+    issues.push(t("app.endDateLabel"));
+  if (values.endDate && values.endDate <= today)
+    issues.push(t("app.cartEndInPast"));
+  if (values.startDate && values.endDate && values.endDate < values.startDate)
+    issues.push(t("app.endBeforeStart"));
+  item.metadataFields.forEach((f) => {
+    if (f.required && empty(values[f.id])) issues.push(f.label);
+  });
+  if (cfg?.formDefinitionId && Object.keys(values.form || {}).length === 0)
+    issues.push(t("app.additionalForm"));
+  return issues;
+};
+
+/**
+ * Cart line rebuilt from a previous request: the object is read again from the
+ * catalog (current request configuration) and the previous form answers and
+ * dimensions are put back so they can be checked or changed.
+ */
+const replayCartLine = async (
+  r: AccessRequestStatus,
+): Promise<PendingRequest | null> => {
+  if (!r.id) return null;
+  const [item, req] = await Promise.all([
+    SailPointService.getRequestableById(r.id, r.type),
+    SailPointService.getAccessRequestRequirements(r.id, r.type),
+  ]);
+  if (!item) return null;
+  const base = item.requestConfig;
+  const contextAttributes = r.accessRequestContext?.contextAttributes || [];
+  const values: Record<string, any> = {
+    // Dates and comment are not copied: they belong to the new request. Only
+    // the form answers (and dimensions) are put back; they can be changed.
+    comment: "",
+    startDate: "",
+    endDate: "",
+    form: r.form?.formData || {},
+    formLabels: Object.fromEntries(
+      flattenRequestForm(r.form).map((e) => [e.key, e.label]),
+    ),
+  };
+  contextAttributes.forEach((attr) => {
+    values[`dim_${attr.attribute}`] = attr.value;
+  });
+  return {
+    item: {
+      ...item,
+      requestConfig: {
+        commentsRequired: base?.commentsRequired ?? false,
+        approvals: base?.approvals ?? [],
+        reauthorizationRequired: base?.reauthorizationRequired,
+        requireEndDate: !!(base?.requireEndDate || req?.requireEndDate),
+        formDefinitionId:
+          req?.formDefinitionId ||
+          base?.formDefinitionId ||
+          r.form?.formDefinitionId ||
+          undefined,
+        maxDuration: req?.maxDuration || base?.maxDuration,
+      },
+    },
+    values,
+  };
+};
+
 const CartItemCard = ({
   request,
   categoryLabel,
   onEdit,
   onRemove,
+  issues = [],
 }: {
   request: PendingRequest;
   categoryLabel: string;
   onEdit: () => void;
   onRemove: () => void;
+  issues?: string[];
 }) => {
   const t = useTranslation();
   const { item, values } = request;
@@ -4486,7 +5447,8 @@ const CartItemCard = ({
   useEffect(() => {
     if (!open || !hasForm || formDef || formError) return;
     let cancelled = false;
-    const ref: FormInstanceRef | undefined = values.formInstance;
+    const ref: FormInstanceRef | undefined =
+      values.formInstanceFor === formId ? values.formInstance : undefined;
     if (!ref) {
       setFormError(true);
       return;
@@ -4544,7 +5506,8 @@ const CartItemCard = ({
         });
     } else if (formError) {
       Object.entries(answers).forEach(([k, v]) => {
-        if (show(v) !== "—") formRows.push({ label: k, value: show(v) });
+        if (show(v) !== "—")
+          formRows.push({ label: values.formLabels?.[k] || k, value: show(v) });
       });
     }
   }
@@ -4570,7 +5533,9 @@ const CartItemCard = ({
   );
 
   return (
-    <div className="border border-slate-200 rounded-lg overflow-hidden">
+    <div
+      className={`border rounded-lg overflow-hidden ${issues.length > 0 ? "border-amber-300" : "border-slate-200"}`}
+    >
       <div
         role="button"
         tabIndex={0}
@@ -4640,6 +5605,18 @@ const CartItemCard = ({
           </button>
         </div>
       </div>
+      {issues.length > 0 && (
+        <button
+          onClick={onEdit}
+          className="w-full flex items-center gap-2 px-3 py-2 border-t border-amber-200 bg-amber-50 text-left text-xs text-amber-800 cursor-pointer hover:bg-amber-100"
+        >
+          <Info size={14} className="shrink-0" />
+          <span>
+            <span className="font-semibold">{t("app.cartIssues")}</span>{" "}
+            {issues.join(", ")}
+          </span>
+        </button>
+      )}
       <button
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
@@ -4896,6 +5873,10 @@ export default function App() {
   const pendingEditValues = useRef<Record<string, any> | null>(null);
   const [cart, setCart] = useState<PendingRequest[]>([]);
   const [showCart, setShowCart] = useState(false);
+  // Cart-wide end date and comment: they replace the ones of each access.
+  const [globalStartDate, setGlobalStartDate] = useState("");
+  const [globalEndDate, setGlobalEndDate] = useState("");
+  const [globalComment, setGlobalComment] = useState("");
 
   // Catalog mode switch: source apps vs. access (roles, access profiles, entitlements).
   const [catalogMode, setCatalogMode] = useState<"ACCESS" | "APPLICATIONS">(
@@ -4919,6 +5900,8 @@ export default function App() {
   const [notice, setNotice] = useState<{
     type: "error" | "info";
     text: string;
+    /** Page the notice belongs to: it is dropped as soon as another page opens. */
+    view?: ViewState;
   } | null>(null);
   const [formValues, setFormValues] = useState<Record<string, any>>({});
   const [formDefinition, setFormDefinition] =
@@ -4955,7 +5938,12 @@ export default function App() {
       if (updated) {
         setHistory((prev) =>
           prev.map((r) =>
-            r.accessRequestId === accessRequestId ? updated : r,
+            r.accessRequestId === accessRequestId
+              ? {
+                  ...updated,
+                  clientMetadata: updated.clientMetadata || r.clientMetadata,
+                }
+              : r,
           ),
         );
       }
@@ -5110,6 +6098,7 @@ export default function App() {
     setSelectedIdentityFilters({});
     setIdentitySearchQuery("");
     setCart([]);
+    resetGlobals();
     setSelectedMetadataFilters({});
     setSelectedTypes([]);
     setAvailableIdentities([]);
@@ -5159,6 +6148,11 @@ export default function App() {
 
   // Search boxes are not kept: they are emptied when their page is left (the
   // only persistent one is the search inside the identity detail panel).
+  // A notice only lives on the page it was raised for.
+  useEffect(() => {
+    setNotice((cur) => (cur && cur.view === view ? cur : null));
+  }, [view]);
+
   const previousView = useRef<ViewState>(view);
   useEffect(() => {
     const left = previousView.current;
@@ -5344,14 +6338,19 @@ export default function App() {
     try {
       const result = await SailPointService.submitAccessRequests(
         selectedIdentities,
-        cart,
+        cart.map(effectiveLine),
       );
       // POST /access-requests is asynchronous (202): report requests that already existed.
       const duplicates = result?.existingRequests?.length ?? 0;
       if (duplicates > 0) {
-        setNotice({ type: "info", text: t("app.duplicateRequests", duplicates) });
+        setNotice({
+          type: "info",
+          text: t("app.duplicateRequests", duplicates),
+          view: "TRACK_REQUESTS",
+        });
       }
       setCart([]);
+      resetGlobals();
       setShowCart(false);
       setActiveApp(null);
       setView("TRACK_REQUESTS");
@@ -5468,6 +6467,8 @@ export default function App() {
 
   const closeRequestPanel = () => {
     pendingEditValues.current = null;
+    setFormValues({});
+    setFormDefinition(null);
     setActiveItem(null);
     setEditingCartIndex(null);
   };
@@ -5488,8 +6489,90 @@ export default function App() {
     const line = cart[index];
     if (!line) return;
     pendingEditValues.current = structuredClone(line.values);
+    // Put the answers in place right away: nothing of the previous access is
+    // rendered (its form instance, its answers) while the panel switches.
+    setFormValues(structuredClone(line.values));
+    setFormDefinition(null);
     setEditingCartIndex(index);
     setActiveItem(line.item);
+  };
+
+  /** A cart line with the cart-wide end date / comment applied over its own. */
+  const effectiveLine = (line: PendingRequest): PendingRequest => ({
+    item: line.item,
+    values: {
+      ...line.values,
+      ...(pluginConfig.startDate && globalStartDate
+        ? { startDate: globalStartDate }
+        : {}),
+      ...(globalEndDate ? { endDate: globalEndDate } : {}),
+      ...(globalComment.trim() ? { comment: globalComment.trim() } : {}),
+    },
+  });
+  const resetGlobals = () => {
+    setGlobalStartDate("");
+    setGlobalEndDate("");
+    setGlobalComment("");
+  };
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
+  useEffect(() => {
+    if (!confirmEmpty) return;
+    const timer = setTimeout(() => setConfirmEmpty(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmEmpty]);
+  const emptyCart = () => {
+    setCart([]);
+    resetGlobals();
+    setConfirmEmpty(false);
+  };
+  const cartIncomplete = cart.some(
+    (line) => cartLineIssues(effectiveLine(line), t).length > 0,
+  );
+
+  /**
+   * Request again (favorite, global request, completed request): the accesses
+   * go into the cart with their previous answers, then the standard flow
+   * continues (beneficiaries, cart check, required criteria, forms).
+   */
+  const replayRequests = async (source: AccessRequestStatus[]) => {
+    const accesses = batchGrantRequests(source);
+    const results = await Promise.all(
+      accesses.map(async (r) => {
+        try {
+          return { name: r.name, line: await replayCartLine(r) };
+        } catch (e) {
+          console.warn("Access not requestable any more", e);
+          return { name: r.name, line: null };
+        }
+      }),
+    );
+    const lines = results.flatMap((r) => (r.line ? [r.line] : []));
+    const missing = results.filter((r) => !r.line).map((r) => r.name);
+    setCart((cur) => [
+      ...cur,
+      ...lines.filter((l) => !cur.some((c) => c.item.id === l.item.id)),
+    ]);
+    setSelectedIdentities([]);
+    const target: ViewState =
+      lines.length === 0
+        ? "TRACK_REQUESTS"
+        : canRequestOnBehalf
+          ? "SELECT_BENEFICIARIES"
+          : "SELECT_ACCESS";
+    setNotice(
+      missing.length > 0
+        ? {
+            type: "error",
+            text: t("app.replayMissing", missing.join(", ")),
+            view: target,
+          }
+        : {
+            type: "info",
+            text: t("app.replayLoaded", lines.length),
+            view: target,
+          },
+    );
+    if (lines.length > 0) handleStartRequest();
   };
 
   const removeFromCart = (index: number) => {
@@ -5846,10 +6929,16 @@ export default function App() {
                     filters={historyFilters}
                     onFiltersChange={setHistoryFilters}
                     setView={setView}
+                    onReplay={replayRequests}
                   />
                 )}
                 {view === "TEAM_TRACKING" && pluginConfig.features.teamTracking && (
-                  <TeamTrackingView currentUser={user} />
+                  <TeamTrackingView
+                    currentUser={user}
+                    renderRequestPanel={(args) => (
+                      <RequestPanelOverlay {...args} />
+                    )}
+                  />
                 )}
                 {view === "SELECT_ACCESS" && (
                   <motion.div
@@ -6271,14 +7360,23 @@ export default function App() {
                               </p>
                             )}
                             <AttachedForm
-                              key={activeItem.requestConfig.formDefinitionId}
+                              key={`${activeItem.id}:${activeItem.requestConfig.formDefinitionId}`}
                               formDefinitionId={
                                 activeItem.requestConfig.formDefinitionId
                               }
-                              instance={formValues["formInstance"]}
+                              instance={
+                                // Only an instance of this very form (the values
+                                // of a previously opened access may still be there).
+                                formValues["formInstanceFor"] ===
+                                activeItem.requestConfig.formDefinitionId
+                                  ? formValues["formInstance"]
+                                  : undefined
+                              }
                               onInstance={(ref) =>
                                 setFormValues((prev) => ({
                                   ...prev,
+                                  formInstanceFor:
+                                    activeItem.requestConfig?.formDefinitionId,
                                   formInstance: ref,
                                 }))
                               }
@@ -6602,91 +7700,220 @@ export default function App() {
                     }}
                     exit={{ x: "100%" }}
                     transition={{ type: "tween", duration: 0.2 }}
-                    className="fixed top-0 right-0 h-full w-full sm:w-[640px] bg-white shadow-2xl z-[60] flex flex-col"
+                    className="fixed top-0 right-0 h-full w-full sm:w-[min(960px,100vw)] bg-white shadow-2xl z-[60] flex flex-col"
                   >
-                    <div className="flex items-center justify-between px-5 h-16 border-b border-slate-200">
+                    <div className="flex items-center justify-between gap-3 px-5 h-16 border-b border-slate-200 shrink-0">
                       <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                         <ShoppingCart size={18} />
                         {t("app.cartTitle")} ({cart.length})
                       </h2>
-                      <button
-                        onClick={() => setShowCart(false)}
-                        aria-label={t("app.dismiss")}
-                        className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
-                      >
-                        <X size={18} />
-                      </button>
+                      <div className="flex items-center gap-2">
+                        {cart.length > 0 && (
+                          <button
+                            onClick={() =>
+                              confirmEmpty ? emptyCart() : setConfirmEmpty(true)
+                            }
+                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition-colors ${
+                              confirmEmpty
+                                ? "bg-rose-600 text-white border-rose-600 hover:bg-rose-700"
+                                : "text-rose-600 border-rose-200 hover:bg-rose-50"
+                            }`}
+                          >
+                            <Trash2 size={14} />
+                            {t(confirmEmpty ? "app.emptyCartConfirm" : "app.emptyCart")}
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setShowCart(false)}
+                          aria-label={t("app.dismiss")}
+                          className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="px-5 py-4 border-b border-slate-100 text-sm">
-                      {selectedIdentities.length === 0 ? (
-                        <div className="flex items-center justify-between gap-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg px-3 py-2">
-                          <span className="flex items-center gap-2 text-xs font-semibold">
-                            <XCircle size={14} className="shrink-0" />
-                            {t("app.noBeneficiary")}
-                          </span>
-                          <button
-                            onClick={() => {
-                              setShowCart(false);
-                              setView("SELECT_BENEFICIARIES");
-                            }}
-                            className="text-xs font-semibold underline cursor-pointer"
-                          >
-                            {t("app.chooseBeneficiary")}
-                          </button>
-                        </div>
-                      ) : (
-                        <p className="text-slate-600">
-                          <span className="font-semibold text-slate-800">
-                            {t("app.deliverTo")}
-                          </span>{" "}
-                          {selectedIdentities
-                            .map((identity) => identity.displayName)
-                            .join(", ")}
-                        </p>
-                      )}
-                    </div>
+                    <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[300px_1fr]">
+                      {/* Left column: who, and what applies to the whole request */}
+                      <div className="overflow-y-auto custom-scrollbar border-b md:border-b-0 md:border-r border-slate-200 bg-slate-50/60 p-5 space-y-6">
+                        <section>
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <h3 className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                              <Users size={14} />
+                              {t("app.cartBeneficiaries")} ({selectedIdentities.length})
+                            </h3>
+                            {showBeneficiaryStep && selectedIdentities.length > 0 && (
+                              <button
+                                onClick={() => {
+                                  setShowCart(false);
+                                  setView("SELECT_BENEFICIARIES");
+                                }}
+                                className="text-xs font-semibold text-link hover:underline cursor-pointer"
+                              >
+                                {t("reRequest.change")}
+                              </button>
+                            )}
+                          </div>
+                          {selectedIdentities.length === 0 ? (
+                            <div className="bg-rose-50 border border-rose-200 text-rose-700 rounded-lg px-3 py-2 space-y-2">
+                              <span className="flex items-center gap-2 text-xs font-semibold">
+                                <XCircle size={14} className="shrink-0" />
+                                {t("app.noBeneficiary")}
+                              </span>
+                              <button
+                                onClick={() => {
+                                  setShowCart(false);
+                                  setView("SELECT_BENEFICIARIES");
+                                }}
+                                className="text-xs font-semibold underline cursor-pointer"
+                              >
+                                {t("app.chooseBeneficiary")}
+                              </button>
+                            </div>
+                          ) : (
+                            <ul className="space-y-1.5 max-h-56 overflow-y-auto custom-scrollbar">
+                              {selectedIdentities.map((identity) => (
+                                <li
+                                  key={identity.id}
+                                  className="flex items-center gap-2.5 bg-white border border-slate-200 rounded-lg px-2.5 py-2"
+                                >
+                                  <span className="w-7 h-7 rounded-full bg-action text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                                    {(identity.displayName || identity.name || "?")
+                                      .charAt(0)
+                                      .toUpperCase()}
+                                  </span>
+                                  <span className="min-w-0">
+                                    <span className="block text-sm font-semibold text-slate-800 truncate">
+                                      {identity.displayName}
+                                    </span>
+                                    {identity.email && (
+                                      <span className="block text-[11px] text-slate-500 truncate">
+                                        {identity.email}
+                                      </span>
+                                    )}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </section>
 
-                    <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
-                      {cart.length === 0 ? (
-                        <div className="text-center py-16 text-slate-500">
-                          <ShoppingCart
-                            size={40}
-                            className="mx-auto mb-4 text-slate-300"
-                          />
-                          <p className="text-sm mb-4">{t("app.cartEmpty")}</p>
-                          <button
-                            onClick={() => setShowCart(false)}
-                            className="text-sm font-semibold text-action hover:underline cursor-pointer"
-                          >
-                            {t("app.continueShopping")}
-                          </button>
-                        </div>
-                      ) : (
-                        cart.map((request, index) => (
-                          <CartItemCard
-                            key={`${request.item.id}-${index}`}
-                            request={request}
-                            categoryLabel={categoryLabel(request.item.type)}
-                            onEdit={() => openCartItem(index)}
-                            onRemove={() => removeFromCart(index)}
-                          />
-                        ))
-                      )}
+                        {cart.length > 0 && (
+                          <section className="space-y-3">
+                            <div>
+                              <h3 className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                                <Clock size={14} />
+                                {t("app.globalTitle")}
+                              </h3>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                {t("app.globalHint")}
+                              </p>
+                            </div>
+                            <div
+                              className={`grid gap-2 ${pluginConfig.startDate ? "grid-cols-2" : "grid-cols-1"}`}
+                            >
+                              {pluginConfig.startDate && (
+                                <label className="block text-xs font-semibold text-slate-600">
+                                  {t("app.globalStartDate")}
+                                  <input
+                                    type="date"
+                                    value={globalStartDate}
+                                    min={todayIso}
+                                    max={globalEndDate || undefined}
+                                    onChange={(e) => setGlobalStartDate(e.target.value)}
+                                    className="form-field w-full mt-1 py-1.5 px-2 text-sm font-normal text-slate-900"
+                                  />
+                                </label>
+                              )}
+                              <label className="block text-xs font-semibold text-slate-600">
+                                {t("app.globalEndDate")}
+                                <input
+                                  type="date"
+                                  value={globalEndDate}
+                                  min={
+                                    globalStartDate ||
+                                    new Date(Date.now() + 86400000)
+                                      .toISOString()
+                                      .split("T")[0]
+                                  }
+                                  onChange={(e) => setGlobalEndDate(e.target.value)}
+                                  className="form-field w-full mt-1 py-1.5 px-2 text-sm font-normal text-slate-900"
+                                />
+                              </label>
+                            </div>
+                            <label className="block text-xs font-semibold text-slate-600">
+                              {t("app.globalComment")}
+                              <textarea
+                                rows={4}
+                                value={globalComment}
+                                onChange={(e) => setGlobalComment(e.target.value)}
+                                className="form-field w-full mt-1 py-1.5 px-2 text-sm font-normal text-slate-900 resize-none"
+                              />
+                            </label>
+                            {(globalStartDate || globalEndDate || globalComment.trim()) && (
+                              <button
+                                onClick={resetGlobals}
+                                className="text-xs font-semibold text-link hover:underline cursor-pointer"
+                              >
+                                {t("app.globalClear")}
+                              </button>
+                            )}
+                          </section>
+                        )}
+                      </div>
+
+                      {/* Right column: the accesses */}
+                      <div className="overflow-y-auto custom-scrollbar p-5 space-y-3">
+                        <h3 className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                          <Shield size={14} />
+                          {t("app.cartAccesses")} ({cart.length})
+                        </h3>
+                        {cart.length === 0 ? (
+                          <div className="text-center py-16 text-slate-500">
+                            <ShoppingCart
+                              size={40}
+                              className="mx-auto mb-4 text-slate-300"
+                            />
+                            <p className="text-sm mb-4">{t("app.cartEmpty")}</p>
+                            <button
+                              onClick={() => setShowCart(false)}
+                              className="text-sm font-semibold text-action hover:underline cursor-pointer"
+                            >
+                              {t("app.continueShopping")}
+                            </button>
+                          </div>
+                        ) : (
+                          cart.map((request, index) => (
+                            <CartItemCard
+                              key={`${request.item.id}-${index}`}
+                              request={effectiveLine(request)}
+                              categoryLabel={categoryLabel(request.item.type)}
+                              onEdit={() => openCartItem(index)}
+                              onRemove={() => removeFromCart(index)}
+                              issues={cartLineIssues(effectiveLine(request), t)}
+                            />
+                          ))
+                        )}
+                      </div>
                     </div>
 
                     {cart.length > 0 && (
-                      <div className="border-t border-slate-200 p-5 space-y-3">
-                        <div className="flex justify-between text-sm text-slate-600">
-                          <span>{t("app.itemsCount")}</span>
-                          <span className="font-semibold text-slate-900">
-                            {cart.length}
-                          </span>
-                        </div>
+                      <div className="border-t border-slate-200 px-5 py-4 flex items-center justify-between gap-4 shrink-0">
+                        <p
+                          className={`text-xs ${cartIncomplete ? "text-amber-700" : "text-slate-500"}`}
+                        >
+                          {cartIncomplete
+                            ? t("app.cartIssuesBlock")
+                            : `${t("app.itemsCount")} : ${cart.length} · ${selectedIdentities.length} ${t("app.cartBeneficiariesShort")}`}
+                        </p>
                         <button
                           onClick={handleSubmit}
-                          disabled={loading || selectedIdentities.length === 0}
-                          className="btn-primary w-full"
+                          disabled={
+                            loading ||
+                            selectedIdentities.length === 0 ||
+                            cartIncomplete
+                          }
+                          className="btn-primary shrink-0"
                         >
                           {loading && <Loader2 size={16} className="animate-spin" />}
                           {t("app.submitRequest")}

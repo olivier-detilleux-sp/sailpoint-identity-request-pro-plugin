@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
+  Ban,
   CalendarClock,
   Check,
   Clock,
@@ -11,16 +19,26 @@ import {
   Info,
   Loader2,
   RefreshCw,
+  Send,
   ShieldAlert,
   Users,
 } from "lucide-react";
 import { SailPointService } from "./services/sailpointService.ts";
 import { describeApiError } from "./plugin/apiClient.ts";
 import { useTranslation } from "./i18n.ts";
+import { pluginConfig } from "./pluginConfig.ts";
+import {
+  CancelRequestsDialog,
+  ReminderDialog,
+  pendingApprovers,
+  type ReminderTarget,
+} from "./RequestActions.tsx";
 import type {
   CurrentUser,
   Identity,
   IdentityAccessItem,
+  AccessRequestStatus,
+  TeamPendingItem,
   TeamFollowUp,
   TeamPendingResult,
 } from "./types.ts";
@@ -257,6 +275,13 @@ const Notice = ({ text }: { text: string }) => (
 
 interface TeamTrackingViewProps {
   currentUser: CurrentUser | null;
+  /** Side panel with the details of one request (provided by the app). */
+  renderRequestPanel: (args: {
+    accessRequestId: string;
+    initial?: AccessRequestStatus;
+    onClose: () => void;
+    onChanged: () => void;
+  }) => ReactNode;
 }
 
 /**
@@ -266,6 +291,7 @@ interface TeamTrackingViewProps {
  */
 export const TeamTrackingView = ({
   currentUser,
+  renderRequestPanel,
 }: TeamTrackingViewProps) => {
   const t = useTranslation();
   const [tab, setTab] = useState<Tab>("PENDING");
@@ -285,6 +311,16 @@ export const TeamTrackingView = ({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [detail, setDetail] = useState<ExpiringItem | null>(null);
   const [extendItems, setExtendItems] = useState<ExpiringItem[] | null>(null);
+  // Pending requests: selection (keys of the requests made by the user),
+  // opened request, and the reminder / cancellation dialogs.
+  const [pendingSelected, setPendingSelected] = useState<Set<string>>(new Set());
+  const [openPending, setOpenPending] = useState<TeamPendingItem | null>(null);
+  const [remindTargets, setRemindTargets] = useState<ReminderTarget[] | null>(
+    null,
+  );
+  const [cancelTargets, setCancelTargets] = useState<TeamPendingItem[] | null>(
+    null,
+  );
   const runRef = useRef(0);
 
   const load = useCallback(
@@ -345,6 +381,19 @@ export const TeamTrackingView = ({
     [currentUser],
   );
 
+  /** Re-reads the pending requests only (after a cancellation / reminder). */
+  const reloadPending = useCallback(async () => {
+    const ids = (team?.members ?? []).map((m) => m.id);
+    if (ids.length === 0) return;
+    setLoadingPending(true);
+    try {
+      setPending(await SailPointService.listTeamPending(ids));
+      setPendingSelected(new Set());
+    } finally {
+      setLoadingPending(false);
+    }
+  }, [team]);
+
   useEffect(() => {
     load(false);
   }, [load]);
@@ -365,6 +414,31 @@ export const TeamTrackingView = ({
       ),
     [pending, memberId],
   );
+  // Only requests made by the user can be cancelled or reminded; those waiting
+  // for his own decision (approvals) are listed for information.
+  const selectablePending = pendingItems.filter((i) => !!i.request);
+  const selectedPending = selectablePending.filter((i) =>
+    pendingSelected.has(i.key),
+  );
+  const allPendingSelected =
+    selectablePending.length > 0 &&
+    selectedPending.length === selectablePending.length;
+  const remindableSelected: ReminderTarget[] = pluginConfig.features.reminder
+    ? selectedPending.flatMap((i) => {
+        const approvers = i.request ? pendingApprovers(i.request) : [];
+        return i.request && approvers.length > 0
+          ? [{ request: i.request, approvers }]
+          : [];
+      })
+    : [];
+  const cancellableSelected = selectedPending.filter((i) => i.cancelable);
+  const togglePending = (key: string) =>
+    setPendingSelected((cur) => {
+      const next = new Set(cur);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   const expiring = useMemo(
     () => computeExpiring(scoped, horizon),
     [scoped, horizon],
@@ -585,65 +659,139 @@ export const TeamTrackingView = ({
             ) : pendingItems.length === 0 ? (
               <Empty text={t("teamTracking.noPending")} />
             ) : (
-              <div className="divide-y divide-slate-100">
-                {pendingItems.map((item) => (
-                  <div
-                    key={item.key}
-                    className="py-3 flex items-center gap-4 justify-between"
-                  >
-                    <div className="flex items-center gap-4 min-w-0">
-                      <Avatar name={item.requestedFor.name} />
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-800 truncate">
-                          {item.name}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {typeLabel(item.type)}
-                          {" · "}
-                          {t("historyView.for")}{" "}
-                          <span className="font-semibold text-slate-800">
-                            {item.requestedFor.name}
-                          </span>
-                          {item.requester && (
-                            <>
-                              {" · "}
-                              {t("teamTracking.requestedBy", item.requester)}
-                            </>
+              <div className="space-y-3">
+                {selectablePending.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5">
+                    <label className="flex items-center gap-3 text-sm font-semibold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allPendingSelected}
+                        onChange={() =>
+                          setPendingSelected(
+                            allPendingSelected
+                              ? new Set()
+                              : new Set(selectablePending.map((i) => i.key)),
+                          )
+                        }
+                      />
+                      {t("teamTracking.selectAll", selectablePending.length)}
+                    </label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {selectedPending.length > 0 && (
+                        <span className="text-xs text-slate-500">
+                          {t("teamTracking.selectedCount", selectedPending.length)}
+                        </span>
+                      )}
+                      {pluginConfig.features.reminder && (
+                        <button
+                          onClick={() => setRemindTargets(remindableSelected)}
+                          disabled={remindableSelected.length === 0}
+                          className="btn-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Send size={16} />
+                          {t(
+                            "teamTracking.remindSelection",
+                            remindableSelected.length,
                           )}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex flex-col items-end gap-1 shrink-0">
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        {item.requestType === "REVOKE_ACCESS" && (
-                          <Pill tone="slate">{t("teamTracking.revoke")}</Pill>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setCancelTargets(cancellableSelected)}
+                        disabled={cancellableSelected.length === 0}
+                        className="btn-secondary !text-red-600 !border-red-200 hover:!bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <Ban size={16} />
+                        {t(
+                          "teamTracking.cancelSelection",
+                          cancellableSelected.length,
                         )}
-                        {!!item.sodViolations && (
-                          <Pill tone="red">
-                            {t("teamTracking.sod", item.sodViolations)}
-                          </Pill>
-                        )}
-                        {item.privileged && (
-                          <Pill tone="red">{t("teamTracking.privileged")}</Pill>
-                        )}
-                        {item.kind === "approval" ? (
-                          <Pill tone="amber">
-                            {t("teamTracking.kindApproval")}
-                          </Pill>
-                        ) : (
-                          <Pill tone="blue">
-                            {item.waitingFor
-                              ? t("teamTracking.waitingFor", item.waitingFor)
-                              : t("teamTracking.kindRequest")}
-                          </Pill>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-400">
-                        {t("historyView.submittedOn")} {fmt(item.created)}
-                      </p>
+                      </button>
                     </div>
                   </div>
-                ))}
+                )}
+                <div className="divide-y divide-slate-100">
+                  {pendingItems.map((item) => {
+                    const selectable = !!item.request;
+                    const approvers = item.request
+                      ? pendingApprovers(item.request)
+                      : [];
+                    return (
+                      <div
+                        key={item.key}
+                        className={`py-3 px-2 -mx-2 rounded-lg flex items-center gap-4 justify-between ${
+                          pendingSelected.has(item.key) ? "bg-indigo-50/50" : ""
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={pendingSelected.has(item.key)}
+                          disabled={!selectable}
+                          title={
+                            selectable
+                              ? undefined
+                              : t("teamTracking.notActionable")
+                          }
+                          onChange={() => togglePending(item.key)}
+                          aria-label={item.name}
+                        />
+                        <button
+                          onClick={() => setOpenPending(item)}
+                          className="flex items-center gap-4 min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <Avatar name={item.requestedFor.name} />
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-slate-800 truncate">
+                              {item.name}
+                            </p>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {typeLabel(item.type)}
+                              {" · "}
+                              {t("historyView.for")}{" "}
+                              <span className="font-semibold text-slate-800">
+                                {item.requestedFor.name}
+                              </span>
+                              {item.requester && (
+                                <>
+                                  {" · "}
+                                  {t("teamTracking.requestedBy", item.requester)}
+                                </>
+                              )}
+                            </p>
+                          </div>
+                        </button>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <div className="flex flex-wrap justify-end gap-1.5">
+                            {item.requestType === "REVOKE_ACCESS" && (
+                              <Pill tone="slate">{t("teamTracking.revoke")}</Pill>
+                            )}
+                            {!!item.sodViolations && (
+                              <Pill tone="red">
+                                {t("teamTracking.sod", item.sodViolations)}
+                              </Pill>
+                            )}
+                            {item.privileged && (
+                              <Pill tone="red">{t("teamTracking.privileged")}</Pill>
+                            )}
+                            {item.kind === "approval" ? (
+                              <Pill tone="amber">
+                                {t("teamTracking.kindApproval")}
+                              </Pill>
+                            ) : (
+                              <Pill tone="blue">
+                                {item.waitingFor
+                                  ? t("teamTracking.waitingFor", item.waitingFor)
+                                  : t("teamTracking.kindRequest")}
+                              </Pill>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-400">
+                            {t("historyView.submittedOn")} {fmt(item.created)}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
             <p className="text-[11px] text-slate-400">
@@ -826,6 +974,34 @@ export const TeamTrackingView = ({
         <GapActionDialog
           action={gapAction}
           onClose={() => setGapAction(null)}
+        />
+      )}
+      {openPending &&
+        renderRequestPanel({
+          accessRequestId: openPending.accessRequestId,
+          initial: openPending.request,
+          onClose: () => setOpenPending(null),
+          onChanged: () => {
+            reloadPending();
+          },
+        })}
+      {remindTargets && remindTargets.length > 0 && (
+        <ReminderDialog
+          targets={remindTargets}
+          onClose={() => setRemindTargets(null)}
+        />
+      )}
+      {cancelTargets && cancelTargets.length > 0 && (
+        <CancelRequestsDialog
+          targets={cancelTargets.map((i) => ({
+            accessRequestId: i.accessRequestId,
+            name: i.name,
+            requestedFor: i.requestedFor.name,
+          }))}
+          onClose={() => setCancelTargets(null)}
+          onDone={(ids) => {
+            if (ids.length > 0) reloadPending();
+          }}
         />
       )}
       {extendItems && (

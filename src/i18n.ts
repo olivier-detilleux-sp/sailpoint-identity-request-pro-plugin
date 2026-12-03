@@ -21,6 +21,23 @@ export const translations = {
         "Demandes en attente, accès bientôt expirés et écarts parmi vos collaborateurs directs.",
       follow: "Suivre",
     },
+    cancelRequest: {
+      button: "Annuler la demande",
+      title: "Annuler la demande",
+      titleMany: "Annuler les demandes",
+      intro:
+        "La demande « %s » sera annulée. Cette action est définitive : il faudra la refaire si nécessaire.",
+      introMany:
+        "%s demandes vont être annulées. Cette action est définitive : il faudra les refaire si nécessaire.",
+      commentLabel: "Motif de l'annulation (obligatoire)",
+      commentPlaceholder: "Ex. : demande faite par erreur",
+      keep: "Ne pas annuler",
+      confirm: "Annuler la demande",
+      confirmMany: "Annuler les %s demandes",
+      cancelling: "Annulation...",
+      cancelled: "Annulée",
+      failed: "Échec :",
+    },
     limitNotice: {
       title: "Premiers résultats uniquement",
       identities: "Seules les %s premières identités sont affichées.",
@@ -100,6 +117,34 @@ export const translations = {
         "Vous n'avez pas les permissions pour afficher cette information.",
     },
     historyView: {
+      groupCancel: "Annuler (%s)",
+      groupPerson: "Pour %s · %s accès",
+      favoriteReplay: "Redemander",
+      favoriteEndExpired: "passée",
+      favoriteNoCriteria: "Ni date, ni commentaire, ni formulaire",
+      favoriteNameTitle: "Nommer ce favori",
+      favoriteRename: "Renommer le favori",
+      favoriteNameLabel: "Nom du favori",
+      favoriteNamePlaceholder: "Ex. : Kit d'arrivée - Comptabilité",
+      favoriteSave: "Enregistrer",
+      favoriteCancel: "Annuler",
+      groupApp: "Application · %s (%s accès)",
+      groupMeta: "Demandes groupées · %s accès",
+      favorites: "Favoris",
+      favoriteAdd: "Ajouter aux favoris",
+      favoriteRemove: "Retirer des favoris",
+      favoritesEmpty:
+        "Aucun favori. Cliquez sur l'étoile d'une demande pour la retrouver ici et la rejouer pour quelqu'un d'autre.",
+      favoriteSaved: "Enregistrée pour",
+      batchTitle: "Demande globale · %s accès",
+      batch_completed: "%s terminée(s)",
+      batch_progress: "%s en cours",
+      batch_problem: "%s en échec ou refusée(s)",
+      batch_cancelled: "%s annulée(s)",
+      batchRepeat: "Refaire pour quelqu'un d'autre",
+      batchRepeatTitle: "Refaire la demande globale",
+      batchRepeatIntro:
+        "Les %s accès de cette demande seront demandés ensemble pour la personne choisie.",
       filterStatus: "Filtres État",
       allRequests: "Toutes les demandes",
       statusExecuting: "En attente",
@@ -266,6 +311,11 @@ export const translations = {
       errorPrefix: "Échec de l'envoi :",
     },
     teamTracking: {
+      remindSelection: "Relancer les approbateurs (%s)",
+      cancelSelection: "Annuler les demandes (%s)",
+      notActionable:
+        "Demande en attente de votre propre décision : ni relance ni annulation possible.",
+      requestNotFound: "Cette demande n'est plus consultable.",
       title: "Suivi de mon équipe",
       subtitle:
         "Demandes en cours, accès bientôt expirés et écarts parmi vos collaborateurs directs.",
@@ -373,6 +423,8 @@ export const translations = {
       noDescription: "Aucune description.",
     },
     reminder: {
+      introMany:
+        "Un rappel va être envoyé aux approbateurs en attente pour %s demandes.",
       button: "Relancer l'approbateur",
       title: "Relancer l'approbateur",
       intro:
@@ -410,6 +462,25 @@ export const translations = {
       finish: "Terminer",
     },
     app: {
+      emptyCart: "Vider le panier",
+      emptyCartConfirm: "Confirmer ?",
+      cartBeneficiaries: "Bénéficiaires",
+      cartBeneficiariesShort: "bénéficiaire(s)",
+      cartAccesses: "Accès demandés",
+      globalStartDate: "Date de début",
+      globalTitle: "Pour toute la demande",
+      globalHint:
+        "Ces valeurs remplacent la date de fin et le commentaire de chaque accès.",
+      globalEndDate: "Date de fin",
+      globalComment: "Commentaire",
+      globalClear: "Effacer les valeurs globales",
+      cartEndInPast: "Date de fin passée",
+      cartIssues: "À compléter :",
+      cartIssuesBlock:
+        "Complétez les accès signalés (cliquez dessus) avant d'envoyer la demande.",
+      replayLoaded:
+        "%s accès ajouté(s) au panier avec les valeurs de la demande d'origine : choisissez le ou les bénéficiaires, puis vérifiez le panier.",
+      replayMissing: "Ces accès ne sont plus demandables : %s",
       verifyingIdentity: "Vérification de l'identité...",
       authError: "Erreur d'authentification",
       retry: "Réessayer",
@@ -554,6 +625,23 @@ export const translations = {
         "Pending requests, access about to expire and gaps among your direct reports.",
       follow: "Follow",
     },
+    cancelRequest: {
+      button: "Cancel request",
+      title: "Cancel request",
+      titleMany: "Cancel requests",
+      intro:
+        "The request \"%s\" will be cancelled. This cannot be undone: it has to be submitted again if needed.",
+      introMany:
+        "%s requests will be cancelled. This cannot be undone: they have to be submitted again if needed.",
+      commentLabel: "Reason for the cancellation (required)",
+      commentPlaceholder: "E.g. requested by mistake",
+      keep: "Keep the request",
+      confirm: "Cancel request",
+      confirmMany: "Cancel the %s requests",
+      cancelling: "Cancelling...",
+      cancelled: "Cancelled",
+      failed: "Failed:",
+    },
     limitNotice: {
       title: "First results only",
       identities: "Only the first %s identities are shown.",
@@ -630,6 +718,34 @@ export const translations = {
         "You do not have the permissions to view this information.",
     },
     historyView: {
+      groupCancel: "Cancel (%s)",
+      groupPerson: "For %s · %s accesses",
+      favoriteReplay: "Request again",
+      favoriteEndExpired: "past",
+      favoriteNoCriteria: "No date, comment or form",
+      favoriteNameTitle: "Name this favorite",
+      favoriteRename: "Rename favorite",
+      favoriteNameLabel: "Favorite name",
+      favoriteNamePlaceholder: "E.g. Onboarding kit - Accounting",
+      favoriteSave: "Save",
+      favoriteCancel: "Cancel",
+      groupApp: "Application · %s (%s accesses)",
+      groupMeta: "Grouped requests · %s accesses",
+      favorites: "Favorites",
+      favoriteAdd: "Add to favorites",
+      favoriteRemove: "Remove from favorites",
+      favoritesEmpty:
+        "No favorites yet. Click the star of a request to keep it here and send it again for somebody else.",
+      favoriteSaved: "Saved for",
+      batchTitle: "Global request · %s accesses",
+      batch_completed: "%s completed",
+      batch_progress: "%s in progress",
+      batch_problem: "%s failed or rejected",
+      batch_cancelled: "%s cancelled",
+      batchRepeat: "Request again for someone else",
+      batchRepeatTitle: "Request the whole set again",
+      batchRepeatIntro:
+        "The %s accesses of this request will be requested together for the chosen person.",
       filterStatus: "Status Filters",
       allRequests: "All Requests",
       statusExecuting: "Pending",
@@ -795,6 +911,11 @@ export const translations = {
       errorPrefix: "Sending failed:",
     },
     teamTracking: {
+      remindSelection: "Remind approvers (%s)",
+      cancelSelection: "Cancel requests (%s)",
+      notActionable:
+        "Waiting for your own decision: it can neither be reminded nor cancelled.",
+      requestNotFound: "This request can no longer be displayed.",
       title: "My team follow-up",
       subtitle:
         "Requests in progress, accesses about to expire and gaps among your direct reports.",
@@ -901,6 +1022,8 @@ export const translations = {
       noDescription: "No description.",
     },
     reminder: {
+      introMany:
+        "A reminder will be sent to the pending approvers of %s requests.",
       button: "Remind approver",
       title: "Remind approver",
       intro:
@@ -938,6 +1061,25 @@ export const translations = {
       finish: "Finish",
     },
     app: {
+      emptyCart: "Empty cart",
+      emptyCartConfirm: "Confirm?",
+      cartBeneficiaries: "Beneficiaries",
+      cartBeneficiariesShort: "beneficiary(ies)",
+      cartAccesses: "Requested access",
+      globalStartDate: "Start date",
+      globalTitle: "For the whole request",
+      globalHint:
+        "These values replace the end date and the comment of each access.",
+      globalEndDate: "End date",
+      globalComment: "Comment",
+      globalClear: "Clear global values",
+      cartEndInPast: "End date in the past",
+      cartIssues: "To complete:",
+      cartIssuesBlock:
+        "Complete the flagged accesses (click them) before sending the request.",
+      replayLoaded:
+        "%s access(es) added to the cart with the values of the original request: choose the beneficiaries, then check the cart.",
+      replayMissing: "These accesses can no longer be requested: %s",
       verifyingIdentity: "Verifying identity...",
       authError: "Authentication Error",
       retry: "Retry",

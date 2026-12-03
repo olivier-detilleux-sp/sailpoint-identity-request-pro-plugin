@@ -425,6 +425,8 @@ export interface AccessRequestStatus {
   startDate?: string | null;
   removeDate?: string | null;
   cancelable?: boolean;
+  /** Free key/value pairs sent with the request (batch id of the plugin). */
+  clientMetadata?: Record<string, string> | null;
   requestedAccounts?: Array<{
     name?: string | null;
     accountId?: string | null;
@@ -454,6 +456,10 @@ export interface TeamPendingItem {
   privileged?: boolean;
   startDate?: string | null;
   removeDate?: string | null;
+  /** The request can still be cancelled (requests made by the current user). */
+  cancelable?: boolean;
+  /** Full status of a request made by the current user (reminders, details). */
+  request?: AccessRequestStatus;
 }
 
 export interface TeamFollowUp {

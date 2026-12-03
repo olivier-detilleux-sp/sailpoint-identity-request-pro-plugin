@@ -25,6 +25,7 @@ import {
   FormDefinitionView,
   FormInstanceRef,
   RequestListFilters,
+  AccessRequestStatus,
   TeamFollowUp,
   TeamPendingItem,
   TeamPendingResult,
@@ -327,6 +328,13 @@ const reminderFormData = (
     approvalsUrl: `${uiBase.replace(/\/$/, "")}/ui/d/approvals/access-request/requested-items`,
   };
 };
+
+/** Keys of the `clientMetadata` that groups the requests of one submission. */
+export const BATCH_ID_KEY = "irpBatchId";
+export const BATCH_SIZE_KEY = "irpBatchItems";
+const newBatchId = () =>
+  globalThis.crypto?.randomUUID?.() ??
+  `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
 
 const currentUserId = () => pluginBootstrap.context?.user.id ?? "me";
 
@@ -2086,6 +2094,15 @@ export class SailPointService {
       );
     }
 
+    // ISC splits the request into one per access and per person. This id,
+    // shared by all of them, lets the tracking show them together again. It is
+    // set on each item too: only item metadata is returned by
+    // /access-request-status (request metadata only by /account-activities).
+    const clientMetadata = {
+      [BATCH_ID_KEY]: newBatchId(),
+      [BATCH_SIZE_KEY]: String(cart.length),
+    };
+
     const requestedItems = await Promise.all(cart.map(async (req) => {
       const item = req.item;
       const isRole = item.type === AccessItemType.ROLE;
@@ -2140,7 +2157,11 @@ export class SailPointService {
         // The instance was created when the form was opened; a new one is made
         // when it is missing or no longer accepts answers (expired).
         const answers = req.values.form || {};
-        const existing: FormInstanceRef | undefined = req.values.formInstance;
+        // Only an instance created for this very form can be reused.
+        const existing: FormInstanceRef | undefined =
+          req.values.formInstanceFor === formDefinitionId
+            ? req.values.formInstance
+            : undefined;
         try {
           if (!existing) throw new Error("no form instance");
           baseItem.formInstanceId = await SailPointService.submitFormInstance(
@@ -2157,6 +2178,7 @@ export class SailPointService {
         }
       }
 
+      baseItem.clientMetadata = clientMetadata;
       return baseItem;
     }));
 
@@ -2166,6 +2188,7 @@ export class SailPointService {
         requestedFor: identities.map((i) => i.id),
         requestType: "GRANT_ACCESS",
         requestedItems: requestedItems as any,
+        clientMetadata,
       },
     });
     return data;
@@ -2194,7 +2217,50 @@ export class SailPointService {
       sorters: "-created",
       limit: PAGE_SIZE,
     });
-    return data as any[];
+    const list = data as any[];
+    if (list.some((r) => !r.clientMetadata)) {
+      await SailPointService.addRequestMetadata(list, f, filterParts);
+    }
+    return list;
+  }
+
+  /**
+   * Requests sent with metadata at request level only (earlier versions of the
+   * plugin) carry it in /account-activities, not in /access-request-status: it
+   * is copied from there (activity `name` = access request id). Best effort.
+   */
+  private static async addRequestMetadata(
+    list: any[],
+    f: RequestListFilters,
+    filterParts: string[],
+  ) {
+    try {
+      const { data } = await requestJson<any[]>("GET", "/v2026/account-activities", {
+        query: {
+          ...(f.scope === "requestedFor"
+            ? { "requested-for": "me" }
+            : f.scope === "requestedBy"
+              ? { "requested-by": "me" }
+              : { "regarding-identity": "me" }),
+          ...(filterParts.length > 0 ? { filters: filterParts.join(" and ") } : {}),
+          sorters: "-created",
+          limit: PAGE_SIZE,
+        },
+      });
+      const byRequest = new Map<string, Record<string, string>>();
+      (Array.isArray(data) ? data : []).forEach((a: any) => {
+        if (a?.name && a.clientMetadata && Object.keys(a.clientMetadata).length) {
+          byRequest.set(a.name, a.clientMetadata);
+        }
+      });
+      list.forEach((r) => {
+        if (!r.clientMetadata && byRequest.has(r.accessRequestId)) {
+          r.clientMetadata = byRequest.get(r.accessRequestId);
+        }
+      });
+    } catch (e) {
+      console.warn("Request metadata not available from account activities", e);
+    }
   }
 
   /**
@@ -2571,6 +2637,8 @@ export class SailPointService {
             undefined,
           startDate: r.startDate,
           removeDate: r.removeDate,
+          cancelable: !!r.cancelable,
+          request: r as AccessRequestStatus,
         });
       }
     } else {
@@ -2585,6 +2653,47 @@ export class SailPointService {
       approvalsFailed: approvalsRes.status === "rejected",
       requestsFailed: requestsRes.status === "rejected",
     };
+  }
+
+  /**
+   * Cancels a pending access request (POST /access-requests/cancel): allowed to
+   * ORG_ADMIN and to the user who submitted it, until the end of the approval
+   * step. The API wants the account activity id (identityRequestId) while the
+   * status API exposes the access request id: the activity id is read first and
+   * the other id is the fallback when the API refuses the first one.
+   */
+  static async cancelAccessRequest(
+    accessRequestId: string,
+    comment: string,
+  ): Promise<void> {
+    const { accessRequests } = await getApis();
+    const candidates: string[] = [];
+    try {
+      const { data } = await requestJson<any>(
+        "GET",
+        `/v3/account-activities/${encodeURIComponent(accessRequestId)}`,
+      );
+      if (data?.id) candidates.push(String(data.id));
+    } catch (e) {
+      console.warn("Account activity of the request not readable", e);
+    }
+    if (!candidates.includes(accessRequestId)) candidates.push(accessRequestId);
+
+    let lastError: unknown;
+    for (const accountActivityId of candidates) {
+      try {
+        await accessRequests.cancelAccessRequestV1({
+          cancelAccessRequest: { accountActivityId, comment },
+        });
+        return;
+      } catch (e) {
+        lastError = e;
+        const status = (e as any)?.response?.status;
+        // Only an unknown / invalid id is worth another try with the other id.
+        if (status !== 400 && status !== 404) break;
+      }
+    }
+    throw lastError;
   }
 
   /** Re-reads a single access request (up-to-date state, phases, approvals). */
