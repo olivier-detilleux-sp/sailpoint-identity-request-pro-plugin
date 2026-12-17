@@ -1,8 +1,9 @@
 {
   "startDate": false,
   "requestForAnyone": "tenant",
-  "identityResultLimit": 250,
-  "accessResultLimit": 1000,
+  "identityResultLimit": 1000,
+  "accessResultLimit": 10000,
+  "ticketLookupLauncherId": "2fef3d8b-6248-4e6c-aa8e-aa415e0ee597",
   "features": {
     "teamTracking": true,
     "reminder": true,

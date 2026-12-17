@@ -246,6 +246,8 @@ body {
   background-color: var(--hz-page, #f3f6f8);
   color: var(--color-slate-900);
   font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
   -webkit-font-smoothing: antialiased;
 }
 

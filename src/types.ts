@@ -378,6 +378,14 @@ export interface SodCriterion {
   conflictType?: string | null;
 }
 
+/** An ITSM / ServiceDesk ticket linked to a provisioning account request. */
+export interface ItsmTicket {
+  ticketId: string;
+  status?: string | null;
+  targetName?: string | null;
+  sourceName?: string | null;
+}
+
 /** What a SoD policy says about severity and how to fix / mitigate a violation. */
 export interface SodPolicyInfo {
   id: string;

@@ -26,9 +26,14 @@ export interface PluginConfig {
   identityResultLimit: number;
   /**
    * Maximum number of results per access type (roles, access profiles,
-   * entitlements) of one search of the catalog: a multiple of 100, 100 to 1000.
+   * entitlements) of one search of the catalog: a multiple of 100, 100 to 10000.
    */
   accessResultLimit: number;
+  /**
+   * Launcher ID of the interactive workflow that looks up ITSM ticket numbers
+   * from `accountactivities`. When empty, falls back to direct `POST /v3/search`.
+   */
+  ticketLookupLauncherId: string;
   features: {
     /** "Team follow-up" dashboard tile and page. */
     teamTracking: boolean;
@@ -44,6 +49,7 @@ export const DEFAULT_PLUGIN_CONFIG: PluginConfig = {
   requestForAnyone: "tenant",
   identityResultLimit: 250,
   accessResultLimit: 1000,
+  ticketLookupLauncherId: "",
   features: { teamTracking: true, reminder: true, reRequest: true },
 };
 
@@ -83,8 +89,12 @@ export async function loadPluginConfig(): Promise<void> {
     // Catalog pages hold 100 objects: round to whole pages.
     pluginConfig.accessResultLimit =
       Math.round(
-        intInRange(raw?.accessResultLimit, 100, 1000, d.accessResultLimit) / 100,
+        intInRange(raw?.accessResultLimit, 100, 10000, d.accessResultLimit) / 100,
       ) * 100;
+    pluginConfig.ticketLookupLauncherId =
+      typeof raw?.ticketLookupLauncherId === "string"
+        ? raw.ticketLookupLauncherId.trim()
+        : d.ticketLookupLauncherId;
     pluginConfig.features = {
       teamTracking: bool(raw?.features?.teamTracking, d.features.teamTracking),
       reminder: bool(raw?.features?.reminder, d.features.reminder),

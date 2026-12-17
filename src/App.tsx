@@ -44,6 +44,8 @@ import {
   TriangleAlert,
   ShieldAlert,
   ArrowLeftRight,
+  LayoutGrid,
+  List,
 } from "lucide-react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
@@ -59,6 +61,7 @@ import {
   RoleAssignmentDetail,
   IdentityAccount,
   AccessRequestStatus,
+  ItsmTicket,
   RequestListFilters,
   AppItem,
   AppAccessProfile,
@@ -337,6 +340,55 @@ function SegmentedSwitch<T extends string>({
   );
 }
 
+type ViewMode = "tiles" | "list";
+
+const ViewModeToggle = ({
+  value,
+  onChange,
+}: {
+  value: ViewMode;
+  onChange: (next: ViewMode) => void;
+}) => {
+  const t = useTranslation();
+  return (
+    <div
+      role="group"
+      className="inline-flex items-center p-0.5 bg-white border border-slate-300 rounded-lg"
+    >
+      <button
+        type="button"
+        onClick={() => onChange("tiles")}
+        title={t("beneficiarySelection.viewTiles")}
+        aria-label={t("beneficiarySelection.viewTiles")}
+        aria-pressed={value === "tiles"}
+        className={`h-8 px-2.5 rounded-md text-sm font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
+          value === "tiles"
+            ? "bg-action text-white"
+            : "text-slate-600 hover:bg-slate-50 hover:text-slate-800"
+        }`}
+      >
+        <LayoutGrid size={15} />
+        <span className="hidden sm:inline">{t("beneficiarySelection.viewTiles")}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange("list")}
+        title={t("beneficiarySelection.viewList")}
+        aria-label={t("beneficiarySelection.viewList")}
+        aria-pressed={value === "list"}
+        className={`h-8 px-2.5 rounded-md text-sm font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
+          value === "list"
+            ? "bg-action text-white"
+            : "text-slate-600 hover:bg-slate-50 hover:text-slate-800"
+        }`}
+      >
+        <List size={15} />
+        <span className="hidden sm:inline">{t("beneficiarySelection.viewList")}</span>
+      </button>
+    </div>
+  );
+};
+
 /** The "x" of a search field: empties it (hidden while the field is empty). */
 const ClearSearchButton = ({
   value,
@@ -452,20 +504,20 @@ const EntitlementRow = ({ entry }: { entry: ContentRef }) => (
   <li className="flex gap-3 px-3 py-2.5">
     <Shield size={14} className="mt-0.5 shrink-0 text-slate-400" />
     <div className="min-w-0 flex-1 space-y-0.5">
-      <p className="text-xs font-semibold text-slate-800 break-words">
+      <p className="text-sm font-semibold text-slate-800 break-words">
         {entry.name}
       </p>
       {entry.description && (
         <p className="text-xs text-slate-500 break-words">{entry.description}</p>
       )}
       {entry.value && (
-        <p className="text-[11px] font-mono text-slate-500 break-all">
+        <p className="text-xs font-mono text-slate-500 break-all">
           {entry.attribute ? `${entry.attribute} = ` : ""}
           {entry.value}
         </p>
       )}
       {entry.source && (
-        <p className="text-[11px] text-slate-400">{entry.source}</p>
+        <p className="text-xs text-slate-400">{entry.source}</p>
       )}
     </div>
   </li>
@@ -988,7 +1040,7 @@ const FlowToolbar = ({
   right: ReactNode;
 }) => (
   <div className="sticky top-14 z-30 bg-slate-100/95 backdrop-blur border-b border-slate-200">
-    <div className="max-w-7xl mx-auto px-6 py-3 flex items-center gap-4">
+    <div className="max-w-[1680px] mx-auto px-6 py-3 flex items-center gap-4">
       <div className="shrink-0">{left}</div>
       <div className="flex-1 min-w-0">{center}</div>
       <div className="shrink-0 max-w-[45%] min-w-0">{right}</div>
@@ -1167,7 +1219,7 @@ const Dashboard = ({
 }: DashboardProps) => {
   const t = useTranslation();
   return (
-    <div className="max-w-6xl mx-auto py-10 px-6">
+    <div className="max-w-[1680px] mx-auto py-10 px-6">
       <div className="mb-10 rounded-2xl bg-gradient-to-br from-hero to-[#0a1f5c] text-white p-10 md:p-12 relative overflow-hidden">
         <div className="absolute -right-16 -top-16 w-72 h-72 rounded-full bg-white/5" />
         <div className="absolute right-24 -bottom-28 w-64 h-64 rounded-full bg-white/5" />
@@ -1251,12 +1303,8 @@ interface BeneficiarySelectionProps {
   hasDirectReports: boolean | null;
   onTeamViewChange: (team: boolean) => void;
   selectAllIdentities: (identities: Identity[]) => void;
+  deselectIdentities: (identities: Identity[]) => void;
   onClearSelection: () => void;
-  /**
-   * Results of the search without the filter of each filtered attribute
-   * (key = attribute): the values still available for that attribute.
-   */
-  facetBase: Record<string, Identity[]>;
   /** Total number of matches reported by the API, when known. */
   identityTotal?: number;
 }
@@ -1278,11 +1326,18 @@ const BeneficiarySelection = ({
   hasDirectReports,
   onTeamViewChange,
   selectAllIdentities,
+  deselectIdentities,
   onClearSelection,
-  facetBase,
   identityTotal,
 }: BeneficiarySelectionProps) => {
   const t = useTranslation();
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    getPreference("viewMode.identities") === "list" ? "list" : "tiles",
+  );
+  const handleViewModeChange = (next: ViewMode) => {
+    setViewMode(next);
+    setPreference("viewMode.identities", next);
+  };
   // "Selected" tab: list the chosen beneficiaries instead of the search results.
   const [showSelected, setShowSelected] = useState(false);
   const scope: BeneficiaryScope = showSelected
@@ -1410,54 +1465,9 @@ const BeneficiarySelection = ({
     });
   };
 
-  // Filter values per attribute: those of the current search results (with
-  // counts), recomputed whenever the search or a filter changes.
-  const baseIdentities = showSelected ? selectedIdentities : availableIdentities;
-  const identityFilters = (() => {
-    if (!publicIdentityConfig?.attributes) return [];
-
-    return publicIdentityConfig.attributes
-      .map((attr) => {
-        const selectedValues = selectedIdentityFilters[attr.key] ?? [];
-        // Values of the results. An attribute that is itself filtered is read
-        // from a search without its own filter (`facetBase`), so its other
-        // values stay selectable; every other filter still applies to it.
-        const source =
-          !showSelected && selectedValues.length > 0 && facetBase[attr.key]
-            ? facetBase[attr.key]
-            : baseIdentities;
-        const counts = new Map<string, number>();
-        source
-          .filter((identity) =>
-            Object.entries(selectedIdentityFilters).every(
-              ([key, values]) => {
-                if (key === attr.key || values.length === 0) return true;
-                const idVal = identity.attributes?.[key];
-                return idVal && values.includes(String(idVal));
-              },
-            ),
-          )
-          .forEach((identity) => {
-            const val = identity.attributes?.[attr.key];
-            if (val) counts.set(String(val), (counts.get(String(val)) || 0) + 1);
-          });
-        // A selected value always stays visible (to be unselected).
-        selectedValues.forEach((value) => {
-          if (!counts.has(value)) counts.set(value, 0);
-        });
-
-        return {
-          key: attr.key,
-          name: attr.name,
-          values: Array.from(counts.entries())
-            .map(([value, count]) => ({ value, count }))
-            .sort((a, b) => a.value.localeCompare(b.value)),
-        };
-      })
-      .filter((f) => f.values.length > 0);
-  })();
   // Attribute filters are applied locally too (exact match): they refine the
   // loaded page when the server could not filter, and the "Selected" tab.
+  const baseIdentities = showSelected ? selectedIdentities : availableIdentities;
   const searchWords = identitySearchQuery.toLowerCase().split(/\s+/).filter(Boolean);
   const filteredIdentities = baseIdentities.filter((identity) => {
     if (showSelected && searchWords.length > 0) {
@@ -1481,6 +1491,35 @@ const BeneficiarySelection = ({
       },
     );
   });
+
+  // Filter values per attribute: strictly derived from the displayed identities
+  // (`filteredIdentities`), so counts and options always match the visible list.
+  const identityFilters = (() => {
+    if (!publicIdentityConfig?.attributes) return [];
+
+    return publicIdentityConfig.attributes
+      .map((attr) => {
+        const selectedValues = selectedIdentityFilters[attr.key] ?? [];
+        const counts = new Map<string, number>();
+        filteredIdentities.forEach((identity) => {
+          const val = identity.attributes?.[attr.key];
+          if (val) counts.set(String(val), (counts.get(String(val)) || 0) + 1);
+        });
+        // A selected value always stays visible (to be unselected even if 0 results).
+        selectedValues.forEach((value) => {
+          if (!counts.has(value)) counts.set(value, 0);
+        });
+
+        return {
+          key: attr.key,
+          name: attr.name,
+          values: Array.from(counts.entries())
+            .map(([value, count]) => ({ value, count }))
+            .sort((a, b) => a.value.localeCompare(b.value)),
+        };
+      })
+      .filter((f) => f.values.length > 0);
+  })();
   const loadedAll =
     showSelected ||
     identityTotal === undefined ||
@@ -1606,7 +1645,7 @@ const BeneficiarySelection = ({
         }
       />
 
-      <div className="max-w-7xl mx-auto px-6 py-8 flex gap-8">
+      <div className="max-w-[1680px] mx-auto px-6 py-8 flex gap-8">
         {/* Filters Sidebar */}
         <aside className="w-64 flex-shrink-0">
           <div className="hz-card p-5 space-y-6 sticky top-[8.5rem] max-h-[calc(100vh-9.5rem)] overflow-y-auto custom-scrollbar">
@@ -1759,8 +1798,224 @@ const BeneficiarySelection = ({
               >
                 {t("beneficiarySelection.deselectAll")}
               </button>
+              <ViewModeToggle
+                value={viewMode}
+                onChange={handleViewModeChange}
+              />
             </div>
           </div>
+          {viewMode === "list" ? (
+            (() => {
+              const excludedKeys = new Set([
+                "email",
+                "emailAddress",
+                "uid",
+                "name",
+                "displayName",
+              ]);
+              const publicCols = (publicIdentityConfig?.attributes || []).filter(
+                (a) => !excludedKeys.has(a.key),
+              );
+              const allVisibleSelected =
+                filteredIdentities.length > 0 &&
+                filteredIdentities.every((i) => selectedIds.has(i.id));
+              const toggleSelectAllVisible = () => {
+                if (allVisibleSelected) {
+                  deselectIdentities(filteredIdentities);
+                } else {
+                  selectAllIdentities(filteredIdentities);
+                }
+              };
+              const colCount =
+                3 + (publicCols.length > 0 ? publicCols.length : 2);
+              return (
+                <div className="hz-card overflow-hidden">
+                  <table className="w-full table-fixed text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-slate-50/80 border-b border-slate-200 text-sm font-semibold text-slate-700">
+                        <th className="w-11 px-4 py-3">
+                          <input
+                            type="checkbox"
+                            checked={allVisibleSelected}
+                            disabled={filteredIdentities.length === 0}
+                            onChange={toggleSelectAllVisible}
+                            aria-label={t("beneficiarySelection.selectAll")}
+                            className="w-4 h-4 rounded border-slate-300 text-action focus:ring-action cursor-pointer accent-[var(--hz-primary)]"
+                          />
+                        </th>
+                        <th className="w-[24%] px-4 py-3 truncate">
+                          {t("beneficiarySelection.colName")}
+                        </th>
+                        <th className="w-[22%] px-4 py-3 truncate">
+                          {t("beneficiarySelection.colEmail")}
+                        </th>
+                        {publicCols.length > 0 ? (
+                          publicCols.map((col) => (
+                            <th
+                              key={col.key}
+                              title={col.name}
+                              className="px-4 py-3 truncate"
+                            >
+                              {col.name}
+                            </th>
+                          ))
+                        ) : (
+                          <>
+                            <th className="px-4 py-3 truncate">
+                              {t("beneficiarySelection.colJobTitle")}
+                            </th>
+                            <th className="px-4 py-3 truncate">
+                              {t("beneficiarySelection.colDepartment")}
+                            </th>
+                          </>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredIdentities.map((identity) => {
+                        const isSelected = selectedIds.has(identity.id);
+                        const isInspecting =
+                          inspectingIdentityId === identity.id;
+                        const summary =
+                          identity.summary || summaries[identity.id];
+                        const email =
+                          identity.email || identity.emailAddress || "";
+                        return (
+                          <tr
+                            key={identity.id}
+                            onClick={() => toggleIdentity(identity)}
+                            className={`cursor-pointer transition-colors ${
+                              isSelected
+                                ? "bg-indigo-50/50 hover:bg-indigo-50/70"
+                                : "hover:bg-slate-50/80"
+                            }`}
+                          >
+                            <td
+                              className="px-4 py-3"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleIdentity(identity)}
+                                aria-label={identity.displayName}
+                                className="w-4 h-4 rounded border-slate-300 text-action focus:ring-action cursor-pointer accent-[var(--hz-primary)]"
+                              />
+                            </td>
+                            <td className="px-4 py-3 min-w-0">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <SourceAvatar
+                                  name={identity.displayName}
+                                  size={30}
+                                />
+                                <div className="min-w-0 flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (isInspecting) {
+                                        setInspectingIdentityId(null);
+                                      } else {
+                                        setInspectingIdentityId(identity.id);
+                                        loadInspectedIdentityDetails(
+                                          identity.id,
+                                        );
+                                      }
+                                    }}
+                                    title={identity.displayName}
+                                    className="font-semibold text-link hover:underline truncate text-left cursor-pointer"
+                                  >
+                                    {identity.displayName}
+                                  </button>
+                                  {loadingInspectedDetails === identity.id && (
+                                    <Loader2
+                                      size={14}
+                                      className="shrink-0 animate-spin text-action"
+                                    />
+                                  )}
+                                  {summary?.isManager && (
+                                    <span className="shrink-0 text-xs font-medium px-1.5 py-0.5 rounded bg-indigo-50 text-action border border-indigo-100">
+                                      {t("beneficiarySelection.managerBadge")}
+                                    </span>
+                                  )}
+                                  {summary?.inactive && (
+                                    <span className="shrink-0 text-xs font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                                      {t("beneficiarySelection.inactiveBadge")}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                            <td
+                              className="px-4 py-3 text-slate-600 truncate"
+                              title={email || undefined}
+                            >
+                              {email || "—"}
+                            </td>
+                            {publicCols.length > 0 ? (
+                              publicCols.map((col) => {
+                                const val = identity.attributes?.[col.key];
+                                const display =
+                                  val !== undefined &&
+                                  val !== null &&
+                                  val !== ""
+                                    ? typeof val === "object"
+                                      ? val.name || val.displayName || ""
+                                      : String(val)
+                                    : "";
+                                return (
+                                  <td
+                                    key={col.key}
+                                    title={display || undefined}
+                                    className="px-4 py-3 text-slate-600 truncate"
+                                  >
+                                    {display || "—"}
+                                  </td>
+                                );
+                              })
+                            ) : (
+                              <>
+                                <td
+                                  className="px-4 py-3 text-slate-600 truncate"
+                                  title={summary?.jobTitle || undefined}
+                                >
+                                  {summary?.jobTitle || "—"}
+                                </td>
+                                <td
+                                  className="px-4 py-3 text-slate-600 truncate"
+                                  title={summary?.department || undefined}
+                                >
+                                  {summary?.department || "—"}
+                                </td>
+                              </>
+                            )}
+                          </tr>
+                        );
+                      })}
+                      {filteredIdentities.length === 0 &&
+                        !searchingIdentities && (
+                          <tr>
+                            <td
+                              colSpan={colCount}
+                              className="py-12 text-center"
+                            >
+                              <div className="w-12 h-12 bg-slate-50 border border-slate-150 rounded-full flex items-center justify-center text-slate-400 mx-auto mb-3">
+                                <Users size={24} />
+                              </div>
+                              <p className="text-slate-500 italic text-sm">
+                                {showSelected
+                                  ? t("beneficiarySelection.emptySelection")
+                                  : t("beneficiarySelection.noResults")}
+                              </p>
+                            </td>
+                          </tr>
+                        )}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()
+          ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {filteredIdentities.map((identity) => {
               const isSelected = selectedIds.has(identity.id);
@@ -1876,6 +2131,7 @@ const BeneficiarySelection = ({
               </div>
             )}
           </div>
+          )}
         </section>
       </div>
 
@@ -1913,7 +2169,7 @@ const BeneficiarySelection = ({
                   {inspectedIdentity.displayName}
                 </h2>
                 {identitySummary && (
-                  <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                  <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
                     {(
                       [
                         [
@@ -1956,7 +2212,7 @@ const BeneficiarySelection = ({
                       ))}
                   </dl>
                 )}
-                <p className="text-xs text-slate-400 font-mono pt-1 border-t border-slate-100 mt-2">
+                <p className="text-sm text-slate-400 font-mono pt-2 border-t border-slate-100 mt-3">
                   {t("beneficiarySelection.id")} {inspectedIdentity.id}
                 </p>
               </div>
@@ -1982,7 +2238,7 @@ const BeneficiarySelection = ({
                 </div>
               </div>
 
-              <div className="flex border-b border-slate-200 px-8 pt-4 gap-4 overflow-x-auto custom-scrollbar shrink-0">
+              <div className="flex border-b border-slate-200 px-8 pt-4 gap-5 overflow-x-auto custom-scrollbar shrink-0">
                 {[
                   {
                     id: "attributes",
@@ -2019,14 +2275,14 @@ const BeneficiarySelection = ({
                   <button
                     key={tab.id}
                     onClick={() => setActiveIdentityTab(tab.id)}
-                    className={`pb-4 px-1 text-xs font-semibold transition-all border-b-2 -mb-px whitespace-nowrap ${
+                    className={`pb-3.5 px-1 text-sm font-semibold transition-all border-b-2 -mb-px whitespace-nowrap cursor-pointer ${
                       activeIdentityTab === tab.id
                         ? "border-action text-action"
-                        : "border-transparent text-slate-400 hover:text-slate-600"
+                        : "border-transparent text-slate-500 hover:text-slate-700"
                     }`}
                   >
                     {tab.label}{" "}
-                    <span className="opacity-50 ml-1">{tab.count}</span>
+                    <span className="opacity-60 ml-1">{tab.count}</span>
                   </button>
                 ))}
               </div>
@@ -2045,24 +2301,24 @@ const BeneficiarySelection = ({
                 ) : (
                   <div className="space-y-6">
                     {activeIdentityTab === "attributes" && (
-                      <div className="space-y-3">
+                      <div className="space-y-2.5">
                         {attributeEntries.map(
                           ([key, val]) => (
                             <div
                               key={key}
-                              className="flex justify-between items-start gap-4 py-1 border-b border-slate-50 last:border-0"
+                              className="flex justify-between items-start gap-4 py-1.5 border-b border-slate-100 last:border-0"
                             >
-                              <span className="text-xs font-semibold text-slate-400 tracking-tight shrink-0 mt-0.5">
+                              <span className="text-sm font-medium text-slate-500 shrink-0">
                                 {key}
                               </span>
-                              <span className="text-sm font-medium text-slate-700 text-right">
+                              <span className="text-sm font-medium text-slate-800 text-right break-words">
                                 {String(val)}
                               </span>
                             </div>
                           ),
                         )}
                         {attributeEntries.length === 0 && (
-                          <p className="text-xs text-slate-400 italic text-center py-4">
+                          <p className="text-sm text-slate-400 italic text-center py-4">
                             {searching
                               ? t("beneficiarySelection.noMatch")
                               : t("beneficiarySelection.noAdditionalAttributes")}
@@ -2465,12 +2721,17 @@ const approvalOwners = (appr: any): string => {
   return appr.currentOwner?.name || "";
 };
 
-const requestErrorTexts = (req: AccessRequestStatus): string[] =>
+const requestErrorTexts = (
+  req: AccessRequestStatus,
+  maxLen?: number,
+): string[] =>
   ((req.errorMessages || []) as any[])
     .flat()
     .map((m: any) => (typeof m === "string" ? m : m?.text))
     .filter(Boolean)
-    .map((txt: string) => (txt.length > 300 ? `${txt.slice(0, 300)}…` : txt));
+    .map((txt: string) =>
+      maxLen && txt.length > maxLen ? `${txt.slice(0, maxLen)}…` : txt,
+    );
 
 /**
  * Builds the vertical process shown in the native "Access Request" panel:
@@ -2490,7 +2751,7 @@ const buildTrackerSteps = (
   const waitingLabel = (s: TrackerStatus) =>
     s === "active" ? inProgressLabel : upcomingLabel;
   const failedLabel = t("historyView.stepFailed");
-  const errors = requestErrorTexts(req);
+  const errors = requestErrorTexts(req, 300);
 
   const labelFor = (status: TrackerStatus, date?: string | null) => {
     if (status === "complete") return fmtDate(date);
@@ -3009,7 +3270,7 @@ const PersonChip = ({
       {initialsOf(name)}
     </div>
     <div className="min-w-0">
-      <div className="text-[11px] text-slate-500">{caption}</div>
+      <div className="text-xs text-slate-500">{caption}</div>
       <div className="text-sm font-semibold text-slate-900 truncate">
         {name || "—"}
       </div>
@@ -3027,7 +3288,7 @@ const DateTile = ({
   muted?: boolean;
 }) => (
   <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 min-w-0">
-    <div className="text-[11px] text-slate-500">{caption}</div>
+    <div className="text-xs text-slate-500">{caption}</div>
     <div
       className={`text-sm font-semibold mt-0.5 ${muted ? "text-slate-400 font-medium" : "text-slate-900"}`}
     >
@@ -3494,7 +3755,22 @@ const RequestDrawer = ({
           : null;
   const steps = buildTrackerSteps(request, t);
   const sodInfo = sodViolationOf(request);
+  const errorTexts = requestErrorTexts(request);
   const formEntries = flattenRequestForm(request.form);
+  const [tickets, setTickets] = useState<ItsmTicket[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setTickets([]);
+    if (request.accessRequestId) {
+      SailPointService.getRequestTickets(request.accessRequestId).then((list) => {
+        if (!cancelled) setTickets(list);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [request.accessRequestId]);
 
   const approvalComments = (request.approvalDetails || []).flatMap((appr) => {
     const author =
@@ -3602,6 +3878,27 @@ const RequestDrawer = ({
           <h4 className="text-sm font-semibold text-slate-800">
             {t("historyView.detailsTitle")}
           </h4>
+
+          {errorTexts.length > 0 && (
+            <div className="rounded-xl border border-red-200 bg-red-50 overflow-hidden">
+              <div className="flex items-center gap-2.5 px-4 py-2.5 bg-red-100 border-b border-red-200">
+                <TriangleAlert size={18} className="text-red-700 shrink-0" />
+                <span className="text-sm font-semibold text-red-800">
+                  {t("historyView.errorDetailsTitle")}
+                </span>
+              </div>
+              <div className="p-3.5 space-y-2">
+                {errorTexts.map((msg, i) => (
+                  <pre
+                    key={i}
+                    className="text-xs text-red-800 font-mono whitespace-pre-wrap break-words leading-relaxed"
+                  >
+                    {msg}
+                  </pre>
+                ))}
+              </div>
+            </div>
+          )}
 
           {sodInfo && (
             <SodViolationBanner
@@ -3738,6 +4035,37 @@ const RequestDrawer = ({
             </DetailCard>
           )}
 
+          {tickets.length > 0 && (
+            <DetailCard title={t("historyView.itsmTicketsTitle")}>
+              <ul className="space-y-2">
+                {tickets.map((tk) => (
+                  <li
+                    key={tk.ticketId}
+                    className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-sm font-mono font-semibold text-slate-900 break-all">
+                        {tk.ticketId}
+                      </div>
+                      {(tk.targetName || tk.sourceName) && (
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          {[tk.targetName, tk.sourceName]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                    {tk.status && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap">
+                        {tk.status}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </DetailCard>
+          )}
+
           <p className="text-[11px] text-slate-400 font-mono break-all pt-1">
             {t("historyView.detailRequestId")} : {request.accessRequestId}
           </p>
@@ -3855,7 +4183,11 @@ export const RequestPanelOverlay = ({
   onChanged: () => void;
 }) => {
   const t = useTranslation();
-  useEscapeClose(true, onClose);
+  const [visible, setVisible] = useState(true);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const requestClose = () => setVisible(false);
+  useEscapeClose(visible, requestClose);
   const [request, setRequest] = useState<AccessRequestStatus | undefined>(
     initial,
   );
@@ -3888,37 +4220,56 @@ export const RequestPanelOverlay = ({
   }, [accessRequestId]);
 
   return createPortal(
-    <>
-      <div
-        onClick={onClose}
-        className="fixed inset-0 bg-slate-950/40 backdrop-blur-sm z-[60]"
-      />
-      <div className="fixed right-0 top-0 h-full w-[1040px] max-w-full bg-white border-l border-slate-200 shadow-2xl z-[60] flex flex-col">
-        {request ? (
-          <RequestDrawer
-            key={request.accessRequestId}
-            request={request}
-            refreshing={refreshing}
-            onClose={onClose}
-            onRefresh={refresh}
-            onRequested={onChanged}
-          />
-        ) : (
-          <div className="flex-1 flex flex-col items-center justify-center gap-3 text-slate-500 text-sm px-8 text-center">
-            {error ? (
-              <>
-                <p>{error}</p>
-                <button onClick={onClose} className="btn-secondary">
-                  {t("reRequest.close")}
-                </button>
-              </>
-            ) : (
-              <Loader2 size={24} className="animate-spin text-action" />
-            )}
-          </div>
-        )}
-      </div>
-    </>,
+    <AnimatePresence
+      onExitComplete={() => {
+        if (!visibleRef.current) onClose();
+      }}
+    >
+      {visible && (
+        <motion.div
+          key="request-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={requestClose}
+          className="fixed inset-0 bg-slate-950/40 backdrop-blur-sm z-[60]"
+        />
+      )}
+      {visible && (
+        <motion.div
+          key="request-panel"
+          initial={{ x: "100%" }}
+          animate={{ x: 0 }}
+          exit={{ x: "100%" }}
+          transition={{ type: "spring", damping: 25, stiffness: 200 }}
+          className="fixed right-0 top-0 h-full w-[1040px] max-w-full bg-white border-l border-slate-200 shadow-2xl z-[60] flex flex-col"
+        >
+          {request ? (
+            <RequestDrawer
+              key={request.accessRequestId}
+              request={request}
+              refreshing={refreshing}
+              onClose={requestClose}
+              onRefresh={refresh}
+              onRequested={onChanged}
+            />
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-slate-500 text-sm px-8 text-center">
+              {error ? (
+                <>
+                  <p>{error}</p>
+                  <button onClick={requestClose} className="btn-secondary">
+                    {t("reRequest.close")}
+                  </button>
+                </>
+              ) : (
+                <Loader2 size={24} className="animate-spin text-action" />
+              )}
+            </div>
+          )}
+        </motion.div>
+      )}
+    </AnimatePresence>,
     document.body,
   );
 };
@@ -4902,7 +5253,7 @@ const HistoryView = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto py-10 px-6 flex gap-6 animate-in fade-in duration-300">
+    <div className="max-w-[1680px] mx-auto py-10 px-6 flex gap-6 animate-in fade-in duration-300">
       {/* Sidebar Filters */}
       <aside className="w-64 flex-shrink-0 animate-in fade-in slide-in-from-left-4 duration-500">
         <div className="hz-card p-5 space-y-6 sticky top-20">
@@ -5033,7 +5384,7 @@ const HistoryView = ({
         </div>
       </aside>
 
-      <div className="flex-1 max-w-4xl">
+      <div className="flex-1 min-w-0">
         <div className="mb-6 flex items-center justify-between">
           <div>
             <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
@@ -5898,8 +6249,6 @@ export default function App() {
   );
   const [searchingIdentities, setSearchingIdentities] = useState(false);
   const [identityTotal, setIdentityTotal] = useState<number | undefined>();
-  // Search results without the filter of one attribute, per filtered attribute.
-  const [facetBase, setFacetBase] = useState<Record<string, Identity[]>>({});
   const [searchQuery, setSearchQuery] = useState("");
   // Catalog tiles shown so far (the list can hold up to 1000 objects).
   const [visibleCount, setVisibleCount] = useState(ITEMS_PAGE);
@@ -6293,58 +6642,19 @@ export default function App() {
     };
   }, [identitySearchQuery, isTeamView, user, view, selectedIdentityFilters]);
 
-  // Filter values of a filtered attribute: the search is run again without that
-  // attribute's filter (the other filters and the text still apply), so its other
-  // values remain available while the lists of the other attributes follow the
-  // current results.
-  useEffect(() => {
-    if (view !== "SELECT_BENEFICIARIES") return;
-    const activeKeys = Object.entries(selectedIdentityFilters)
-      .filter(([, values]) => values.length > 0)
-      .map(([key]) => key);
-    if (activeKeys.length === 0) {
-      setFacetBase({});
-      return;
-    }
-    let cancelled = false;
-    const timeout = setTimeout(async () => {
-      const entries = await Promise.all(
-        activeKeys.map(async (key) => {
-          const { [key]: _own, ...others } = selectedIdentityFilters;
-          try {
-            const { identities } = await SailPointService.searchIdentities(
-              identitySearchQuery,
-              isTeamView,
-              user,
-              others,
-            );
-            return [key, identities] as const;
-          } catch (e) {
-            console.warn("Filter values unavailable for", key, e);
-            return null;
-          }
-        }),
-      );
-      if (cancelled) return;
-      setFacetBase(
-        Object.fromEntries(
-          entries.filter((e): e is readonly [string, Identity[]] => e !== null),
-        ),
-      );
-    }, 500);
-    return () => {
-      cancelled = true;
-      clearTimeout(timeout);
-    };
-  }, [identitySearchQuery, isTeamView, user, view, selectedIdentityFilters]);
-
   const selectAllIdentities = (filtered: Identity[]) => {
-    const currentlySelectedIds = new Set(selectedIdentities.map((i) => i.id));
-    const newToSelect = filtered.filter((i) => !currentlySelectedIds.has(i.id));
+    setSelectedIdentities((prev) => {
+      const currentlySelectedIds = new Set(prev.map((i) => i.id));
+      const newToSelect = filtered.filter(
+        (i) => !currentlySelectedIds.has(i.id),
+      );
+      return newToSelect.length > 0 ? [...prev, ...newToSelect] : prev;
+    });
+  };
 
-    if (newToSelect.length > 0) {
-      setSelectedIdentities([...selectedIdentities, ...newToSelect]);
-    }
+  const deselectIdentities = (filtered: Identity[]) => {
+    const toRemove = new Set(filtered.map((i) => i.id));
+    setSelectedIdentities((prev) => prev.filter((i) => !toRemove.has(i.id)));
   };
 
   const handleClearSelection = () => {
@@ -6352,13 +6662,11 @@ export default function App() {
   };
 
   const toggleIdentity = (identity: Identity) => {
-    if (selectedIdentities.find((i) => i.id === identity.id)) {
-      setSelectedIdentities(
-        selectedIdentities.filter((i) => i.id !== identity.id),
-      );
-    } else {
-      setSelectedIdentities([...selectedIdentities, identity]);
-    }
+    setSelectedIdentities((prev) =>
+      prev.some((i) => i.id === identity.id)
+        ? prev.filter((i) => i.id !== identity.id)
+        : [...prev, identity],
+    );
   };
 
   const toggleIdentityFilter = (name: string, value: string) => {
@@ -6375,6 +6683,13 @@ export default function App() {
     });
   };
 
+  const [submittedModal, setSubmittedModal] = useState<{
+    itemsCount: number;
+    identitiesCount: number;
+    duplicates: number;
+  } | null>(null);
+  useEscapeClose(!!submittedModal, () => setSubmittedModal(null));
+
   /** Sends the cart. */
   const submitCart = async () => {
     setNotice(null);
@@ -6386,18 +6701,12 @@ export default function App() {
       );
       // POST /access-requests is asynchronous (202): report requests that already existed.
       const duplicates = result?.existingRequests?.length ?? 0;
-      if (duplicates > 0) {
-        setNotice({
-          type: "info",
-          text: t("app.duplicateRequests", duplicates),
-          view: "TRACK_REQUESTS",
-        });
-      }
+      const itemsCount = cart.length;
+      const identitiesCount = selectedIdentities.length;
       setCart([]);
       resetGlobals();
       setShowCart(false);
-      setActiveApp(null);
-      setView("TRACK_REQUESTS");
+      setSubmittedModal({ itemsCount, identitiesCount, duplicates });
     } catch (e: any) {
       setNotice({
         type: "error",
@@ -6527,6 +6836,21 @@ export default function App() {
     setEditingCartIndex(null);
   };
   useEscapeClose(!!activeItem, closeRequestPanel);
+
+  const [accessViewMode, setAccessViewMode] = useState<ViewMode>(() =>
+    getPreference("viewMode.access") === "list" ? "list" : "tiles",
+  );
+  const handleAccessViewModeChange = (next: ViewMode) => {
+    setAccessViewMode(next);
+    setPreference("viewMode.access", next);
+  };
+  const toggleAccessInCart = (item: AccessItem) => {
+    setCart((prev) =>
+      prev.some((r) => r.item.id === item.id)
+        ? prev.filter((r) => r.item.id !== item.id)
+        : [...prev, { item, values: {} }],
+    );
+  };
 
   const addToCart = (item: AccessItem, values: Record<string, any>) => {
     if (editingCartIndex !== null && cart[editingCartIndex]) {
@@ -6837,9 +7161,9 @@ export default function App() {
               </div>
             )}
             {/* Header: request steps (where am I / go back), my requests and cart. */}
-            {view !== "DASHBOARD" && (
+            {view !== "DASHBOARD" && view !== "TEAM_TRACKING" && (
             <header className="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-sm">
-              <div className="max-w-7xl mx-auto px-6 h-14 flex items-center gap-4">
+              <div className="max-w-[1680px] mx-auto px-6 h-14 flex items-center gap-4">
                 {(view === "SELECT_BENEFICIARIES" ||
                   view === "SELECT_ACCESS") && (
                   <>
@@ -6970,8 +7294,8 @@ export default function App() {
                       hasDirectReports={hasDirectReports}
                       onTeamViewChange={handleTeamViewChange}
                       selectAllIdentities={selectAllIdentities}
+                      deselectIdentities={deselectIdentities}
                       onClearSelection={handleClearSelection}
-                      facetBase={facetBase}
                       identityTotal={identityTotal}
                     />
                   </motion.div>
@@ -6991,6 +7315,7 @@ export default function App() {
                 {view === "TEAM_TRACKING" && pluginConfig.features.teamTracking && (
                   <TeamTrackingView
                     currentUser={user}
+                    onBack={() => setView("DASHBOARD")}
                     renderRequestPanel={(args) => (
                       <RequestPanelOverlay {...args} />
                     )}
@@ -7052,7 +7377,7 @@ export default function App() {
                       }
                     />
 
-                    <div className="max-w-7xl mx-auto px-6 py-8 flex gap-8">
+                    <div className="max-w-[1680px] mx-auto px-6 py-8 flex gap-8">
                     {/* Sidebar Filters (access mode only): access types + metadata of the loaded objects */}
                     {catalogMode === "ACCESS" && (
                     <aside className="w-64 flex-shrink-0">
@@ -7147,7 +7472,7 @@ export default function App() {
                     )}
 
                     {/* Content Area */}
-                    <section className="flex-1">
+                    <section className="flex-1 min-w-0">
                       {catalogMode === "APPLICATIONS" ? (
                         <ApplicationsCatalog
                           apps={filteredApps}
@@ -7167,6 +7492,245 @@ export default function App() {
                           limit={accessResultLimit()}
                         />
                       )}
+                      {/* Results bar: count on the left, view mode toggle on the right */}
+                      <div className="flex items-center justify-between gap-4 mb-4 min-h-8">
+                        <p className="text-sm text-slate-600 min-w-0">
+                          <span className="font-medium text-slate-800">
+                            {t("app.accessResultCount", filteredItems.length)}
+                          </span>
+                        </p>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <ViewModeToggle
+                            value={accessViewMode}
+                            onChange={handleAccessViewModeChange}
+                          />
+                        </div>
+                      </div>
+                      {accessViewMode === "list" ? (
+                        (() => {
+                          const visibleItems = filteredItems.slice(
+                            0,
+                            visibleCount,
+                          );
+                          const cartIds = new Set(cart.map((r) => r.item.id));
+                          const allVisibleInCart =
+                            visibleItems.length > 0 &&
+                            visibleItems.every((i) => cartIds.has(i.id));
+                          const toggleAllVisibleInCart = () => {
+                            if (allVisibleInCart) {
+                              const visibleIdSet = new Set(
+                                visibleItems.map((i) => i.id),
+                              );
+                              setCart((prev) =>
+                                prev.filter((r) => !visibleIdSet.has(r.item.id)),
+                              );
+                            } else {
+                              setCart((prev) => {
+                                const existing = new Set(
+                                  prev.map((r) => r.item.id),
+                                );
+                                const toAdd = visibleItems
+                                  .filter((i) => !existing.has(i.id))
+                                  .map((item) => ({ item, values: {} }));
+                                return [...prev, ...toAdd];
+                              });
+                            }
+                          };
+                          return (
+                            <div className="hz-card overflow-hidden">
+                              <table className="w-full table-fixed text-left border-collapse text-sm">
+                                <thead>
+                                  <tr className="bg-slate-50/80 border-b border-slate-200 text-sm font-semibold text-slate-700">
+                                    <th className="w-11 px-4 py-3">
+                                      <input
+                                        type="checkbox"
+                                        checked={allVisibleInCart}
+                                        disabled={visibleItems.length === 0}
+                                        onChange={toggleAllVisibleInCart}
+                                        aria-label={t(
+                                          "beneficiarySelection.selectAll",
+                                        )}
+                                        className="w-4 h-4 rounded border-slate-300 text-action focus:ring-action cursor-pointer accent-[var(--hz-primary)]"
+                                      />
+                                    </th>
+                                    <th className="w-[30%] px-4 py-3 truncate">
+                                      {t("app.colName")}
+                                    </th>
+                                    <th className="w-[13%] px-4 py-3 truncate">
+                                      {t("app.colType")}
+                                    </th>
+                                    <th className="w-[16%] px-4 py-3 truncate">
+                                      {t("app.colSource")}
+                                    </th>
+                                    <th className="w-[15%] px-4 py-3 truncate">
+                                      {t("app.colOwner")}
+                                    </th>
+                                    <th className="w-[10%] px-4 py-3 truncate">
+                                      {t("app.colRisk")}
+                                    </th>
+                                    <th className="px-4 py-3 truncate">
+                                      {t("app.colMetadata")}
+                                    </th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {visibleItems.map((item) => {
+                                    const d = item.details;
+                                    const cartIdx = cart.findIndex(
+                                      (r) => r.item.id === item.id,
+                                    );
+                                    const isSelected = cartIdx !== -1;
+                                    return (
+                                      <tr
+                                        key={item.id}
+                                        onClick={() => toggleAccessInCart(item)}
+                                        className={`cursor-pointer transition-colors ${
+                                          isSelected
+                                            ? "bg-indigo-50/50 hover:bg-indigo-50/70"
+                                            : "hover:bg-slate-50/80"
+                                        }`}
+                                      >
+                                        <td
+                                          className="px-4 py-3"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <input
+                                            type="checkbox"
+                                            checked={isSelected}
+                                            onChange={() =>
+                                              toggleAccessInCart(item)
+                                            }
+                                            aria-label={item.name}
+                                            className="w-4 h-4 rounded border-slate-300 text-action focus:ring-action cursor-pointer accent-[var(--hz-primary)]"
+                                          />
+                                        </td>
+                                        <td className="px-4 py-3 min-w-0">
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              if (isSelected) {
+                                                openCartItem(cartIdx);
+                                              } else {
+                                                setActiveItem(item);
+                                              }
+                                            }}
+                                            title={item.name}
+                                            className="block max-w-full font-semibold text-link hover:underline truncate text-left cursor-pointer"
+                                          >
+                                            {item.name}
+                                          </button>
+                                          {item.description && (
+                                            <div
+                                              className="text-xs text-slate-500 truncate mt-0.5"
+                                              title={item.description}
+                                            >
+                                              {item.description}
+                                            </div>
+                                          )}
+                                        </td>
+                                        <td className="px-4 py-3">
+                                          <span
+                                            className={`inline-block max-w-full truncate text-xs font-semibold px-2 py-0.5 rounded-md ${
+                                              item.type === AccessItemType.ROLE
+                                                ? "bg-indigo-50 text-indigo-700 border border-indigo-100"
+                                                : item.type ===
+                                                    AccessItemType.ENTITLEMENT
+                                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-100"
+                                                  : "bg-amber-50 text-amber-700 border border-amber-100"
+                                            }`}
+                                          >
+                                            {typeLabel(item.type)}
+                                          </span>
+                                        </td>
+                                        <td
+                                          className="px-4 py-3 text-slate-600 truncate"
+                                          title={item.source || undefined}
+                                        >
+                                          {item.source || "—"}
+                                        </td>
+                                        <td
+                                          className="px-4 py-3 text-slate-600 truncate"
+                                          title={d?.owner || undefined}
+                                        >
+                                          {d?.owner || "—"}
+                                        </td>
+                                        <td className="px-4 py-3 truncate">
+                                          {item.risk ? (
+                                            <div className="inline-flex items-center gap-1.5">
+                                              <div
+                                                className={`w-2 h-2 shrink-0 rounded-full ${getRiskColor(item.risk)}`}
+                                              />
+                                              <span className="text-sm font-medium text-slate-700 truncate">
+                                                {item.risk}
+                                              </span>
+                                            </div>
+                                          ) : (
+                                            <span className="text-slate-400">
+                                              —
+                                            </span>
+                                          )}
+                                        </td>
+                                        <td className="px-4 py-3">
+                                          {item.accessModelMetadata &&
+                                          item.accessModelMetadata.length >
+                                            0 ? (
+                                            <div className="flex flex-wrap gap-1 overflow-hidden">
+                                              {item.accessModelMetadata
+                                                .slice(0, 2)
+                                                .map((meta, idx) => (
+                                                  <span
+                                                    key={idx}
+                                                    title={`${meta.name}: ${meta.valueName}`}
+                                                    className="text-xs bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded text-slate-600 font-medium truncate max-w-full"
+                                                  >
+                                                    {meta.valueName}
+                                                  </span>
+                                                ))}
+                                            </div>
+                                          ) : (
+                                            <span className="text-slate-400">
+                                              —
+                                            </span>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                  {filteredItems.length === 0 && !loading && (
+                                    <tr>
+                                      <td
+                                        colSpan={7}
+                                        className="py-14 text-center"
+                                      >
+                                        <div className="w-12 h-12 bg-white border border-slate-200 rounded-full flex items-center justify-center text-slate-400 mx-auto mb-3">
+                                          <Search size={22} />
+                                        </div>
+                                        <h3 className="text-base font-semibold text-slate-800">
+                                          {t("app.noAccessTitle")}
+                                        </h3>
+                                        <p className="text-sm text-slate-500 mt-1 max-w-md mx-auto">
+                                          {searchQuery.trim()
+                                            ? t(
+                                                "app.noAccessSearch",
+                                                searchQuery.trim(),
+                                              )
+                                            : selectedTypes.length > 0 ||
+                                                Object.values(
+                                                  selectedMetadataFilters,
+                                                ).some((v) => v.length > 0)
+                                              ? t("app.noAccessFilters")
+                                              : t("app.noAccessEmpty")}
+                                        </p>
+                                      </td>
+                                    </tr>
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          );
+                        })()
+                      ) : (
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                           {filteredItems.slice(0, visibleCount).map((item) => {
                             const d = item.details;
@@ -7295,6 +7859,7 @@ export default function App() {
                           </div>
                         )}
                       </div>
+                      )}
                       {filteredItems.length > visibleCount && (
                         <div className="flex flex-col items-center gap-2 pt-6">
                           <button
@@ -7980,6 +8545,62 @@ export default function App() {
                 </>
               )}
             </AnimatePresence>
+
+            {submittedModal && (
+              <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+                <div
+                  className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm"
+                  onClick={() => setSubmittedModal(null)}
+                />
+                <div className="hz-card relative w-[460px] max-w-full bg-white shadow-2xl overflow-hidden">
+                  <div className="px-6 py-5 flex items-start gap-4">
+                    <div className="w-11 h-11 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                      <CheckCircle2 size={24} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-base font-semibold text-slate-900">
+                        {t("app.submittedTitle")}
+                      </h3>
+                      <p className="text-sm text-slate-600 mt-1">
+                        {t("app.submittedIntro")}
+                      </p>
+                      {submittedModal.duplicates > 0 && (
+                        <p className="text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 mt-3">
+                          {t("app.duplicateRequests", submittedModal.duplicates)}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      onClick={() => setSubmittedModal(null)}
+                      className="p-1.5 hover:bg-slate-100 rounded-full text-slate-400 hover:text-slate-600 cursor-pointer shrink-0"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+                  <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-3">
+                    <button
+                      onClick={() => {
+                        setSubmittedModal(null);
+                        handleNewRequest();
+                      }}
+                      className="btn-secondary"
+                    >
+                      {t("app.submitAnotherRequest")}
+                    </button>
+                    <button
+                      onClick={() => {
+                        setSubmittedModal(null);
+                        setActiveApp(null);
+                        setView("TRACK_REQUESTS");
+                      }}
+                      className="btn-primary"
+                    >
+                      {t("app.trackMyRequest")}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </>
       </div>
     </LocaleContext.Provider>

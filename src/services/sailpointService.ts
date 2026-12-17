@@ -30,6 +30,7 @@ import {
   TeamPendingItem,
   TeamPendingResult,
   SodPolicyInfo,
+  ItsmTicket,
 } from "../types";
 import {
   describeApiError,
@@ -2492,6 +2493,159 @@ export class SailPointService {
       }
     }
     return results;
+  }
+
+  private static ticketCache = new Map<string, Promise<ItsmTicket[]>>();
+
+  /**
+   * ITSM / ServiceDesk tickets linked to an access request (found in the
+   * `accountactivities` search index by `trackingNumber`).
+   */
+  static getRequestTickets(accessRequestId: string): Promise<ItsmTicket[]> {
+    if (!accessRequestId) return Promise.resolve([]);
+    const cache = SailPointService.ticketCache;
+    let hit = cache.get(accessRequestId);
+    if (!hit) {
+      const launcherId = pluginConfig.ticketLookupLauncherId;
+      hit = launcherId
+        ? SailPointService.lookupTicketsViaWorkflow(launcherId, accessRequestId)
+        : postJson<any[]>(
+            "/v3/search",
+            {
+              query: { query: `trackingNumber:"${luceneTerm(accessRequestId)}"` },
+              indices: ["accountactivities"],
+              sort: ["-modified"],
+            },
+            { limit: 10 },
+          )
+            .then(({ data }) => {
+              const seen = new Set<string>();
+              const tickets: ItsmTicket[] = [];
+              for (const act of Array.isArray(data) ? data : []) {
+                for (const ar of act.accountRequests || []) {
+                  const id = ar?.result?.ticketId;
+                  if (!id || seen.has(id)) continue;
+                  seen.add(id);
+                  tickets.push({
+                    ticketId: String(id),
+                    status: ar?.result?.status || null,
+                    targetName: ar?.provisioningTarget?.name || null,
+                    sourceName: ar?.source?.name || null,
+                  });
+                }
+              }
+              return tickets;
+            })
+            .catch((e) => {
+              console.warn("accountactivities search unavailable", e);
+              return [];
+            });
+      cache.set(accessRequestId, hit);
+    }
+    return hit;
+  }
+
+  /**
+   * Retrieves ITSM ticket info via an interactive workflow (same launcher ->
+   * form -> blocks sequence as `sendApprovalReminder`). The workflow returns
+   * `ticketId|status|targetName|sourceName` in an Interactive Message block.
+   */
+  private static async lookupTicketsViaWorkflow(
+    launcherId: string,
+    accessRequestId: string,
+  ): Promise<ItsmTicket[]> {
+    try {
+      const { data: launched } = await postJson<{ interactiveProcessId?: string }>(
+        `/beta/launchers/${encodeURIComponent(launcherId)}/launch`,
+        {},
+      );
+      const processId = launched?.interactiveProcessId;
+      if (!processId) return [];
+
+      const blocksPath = `/beta/interactive-processes/${encodeURIComponent(processId)}/blocks`;
+      const readBlocks = async (after?: string): Promise<any[]> => {
+        const { data } = await requestJson<any>("GET", blocksPath, {
+          query: after ? { filters: `created gt ${after}` } : {},
+        });
+        return Array.isArray(data?.items) ? data.items : [];
+      };
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+      let formBlock: any;
+      for (const delay of [0, 500, 1000, 1500, 2000, 3000]) {
+        if (delay) await sleep(delay);
+        try {
+          formBlock = (await readBlocks()).find(
+            (b) => b?.type === "FORM" && b?.config?.formInstanceId,
+          );
+        } catch (e) {
+          if ((e as any)?.response?.status !== 404) return [];
+        }
+        if (formBlock) break;
+      }
+      if (!formBlock) return [];
+
+      await requestJson(
+        "PATCH",
+        `/sp-forms/form-instances/${encodeURIComponent(formBlock.config.formInstanceId)}`,
+        {
+          body: [
+            { op: "replace", path: "/state", value: "SUBMITTED" },
+            {
+              op: "replace",
+              path: "/formData",
+              value: { accessRequestId: luceneTerm(accessRequestId) },
+            },
+          ],
+        },
+      );
+
+      let messageText = "";
+      for (const delay of [500, 1000, 1500, 2000, 3000, 4000]) {
+        await sleep(delay);
+        const blocks = await readBlocks(formBlock.created);
+        const msg = blocks.find(
+          (b) =>
+            (b?.type === "OUTPUT" || b?.type === "MESSAGE") &&
+            typeof (b?.data?.message ?? b?.config?.message) === "string",
+        );
+        if (msg) {
+          messageText = String(msg.data?.message ?? msg.config?.message);
+          break;
+        }
+        const done = blocks.find((b) => b?.type === "COMPLETE");
+        if (done) {
+          const fallback = done?.data?.message ?? done?.config?.message;
+          if (typeof fallback === "string") {
+            messageText = fallback;
+          }
+          break;
+        }
+      }
+
+      const plainText = messageText.replace(/<[^>]*>/g, "").trim();
+      const clean = (v?: string) => {
+        const s = (v ?? "").trim();
+        if (!s || s === "null" || s === "<no value>" || s.startsWith("{{")) {
+          return null;
+        }
+        return s;
+      };
+      const [rawId, rawStatus, rawTarget, rawSource] = plainText.split("|");
+      const ticketId = clean(rawId);
+      if (!ticketId) return [];
+      return [
+        {
+          ticketId,
+          status: clean(rawStatus),
+          targetName: clean(rawTarget),
+          sourceName: clean(rawSource),
+        },
+      ];
+    } catch (e) {
+      console.warn("Ticket lookup interactive workflow unavailable", e);
+      return [];
+    }
   }
 
   private static sodPolicyCache = new Map<string, Promise<SodPolicyInfo | null>>();

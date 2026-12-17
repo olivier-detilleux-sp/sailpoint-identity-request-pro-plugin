@@ -15,10 +15,12 @@ import {
   Check,
   Clock,
   X,
+  ArrowLeft,
   Hourglass,
   Info,
   Loader2,
   RefreshCw,
+  Search,
   Send,
   ShieldAlert,
   Users,
@@ -246,14 +248,14 @@ const TONES: Record<Tone, string> = {
 
 const Pill = ({ tone, children }: { tone: Tone; children: React.ReactNode }) => (
   <span
-    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-xs font-semibold ${TONES[tone]}`}
+    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-xs font-medium ${TONES[tone]}`}
   >
     {children}
   </span>
 );
 
 const Avatar = ({ name }: { name: string }) => (
-  <div className="w-10 h-10 rounded-full bg-indigo-50 text-action flex items-center justify-center text-sm font-semibold shrink-0">
+  <div className="w-9 h-9 rounded-lg bg-slate-100 border border-slate-200/80 text-slate-700 flex items-center justify-center text-xs font-semibold shrink-0">
     {initialsOf(name)}
   </div>
 );
@@ -276,6 +278,8 @@ const Notice = ({ text }: { text: string }) => (
 
 interface TeamTrackingViewProps {
   currentUser: CurrentUser | null;
+  /** Leaves the page for the plugin dashboard. */
+  onBack: () => void;
   /** Side panel with the details of one request (provided by the app). */
   renderRequestPanel: (args: {
     accessRequestId: string;
@@ -292,11 +296,13 @@ interface TeamTrackingViewProps {
  */
 export const TeamTrackingView = ({
   currentUser,
+  onBack,
   renderRequestPanel,
 }: TeamTrackingViewProps) => {
   const t = useTranslation();
   const [tab, setTab] = useState<Tab>("PENDING");
   const [memberId, setMemberId] = useState("");
+  const [memberSearch, setMemberSearch] = useState("");
   const [horizon, setHorizon] = useState(30);
   const [team, setTeam] = useState<TeamFollowUp | null>(null);
   const [pending, setPending] = useState<TeamPendingResult | null>(null);
@@ -492,149 +498,272 @@ export const TeamTrackingView = ({
     icon: React.ReactNode;
     title: string;
     hint: string;
-    tone: string;
   }[] = [
     {
       id: "PENDING",
-      icon: <Hourglass size={20} />,
+      icon: <Hourglass size={16} />,
       title: t("teamTracking.tabPending"),
       hint: t("teamTracking.tabPendingHint"),
-      tone: "text-amber-600 bg-amber-50",
     },
     {
       id: "EXPIRING",
-      icon: <CalendarClock size={20} />,
+      icon: <CalendarClock size={16} />,
       title: t("teamTracking.tabExpiring"),
       hint: t("teamTracking.tabExpiringHint", horizon),
-      tone: "text-rose-600 bg-rose-50",
     },
     {
       id: "GAPS",
-      icon: <ShieldAlert size={20} />,
+      icon: <ShieldAlert size={16} />,
       title: t("teamTracking.tabGaps"),
       hint: t("teamTracking.tabGapsHint"),
-      tone: "text-violet-600 bg-violet-50",
     },
   ];
+
+  const activeTab = tabs.find((item) => item.id === tab) ?? tabs[0];
+  const selectedMember = members.find((m) => m.id === memberId) ?? null;
+  const filteredMembers = useMemo(() => {
+    const q = memberSearch.trim().toLowerCase();
+    if (!q) return members;
+    return members.filter(
+      (m) =>
+        m.displayName.toLowerCase().includes(q) ||
+        (m.name || "").toLowerCase().includes(q) ||
+        (m.email || "").toLowerCase().includes(q),
+    );
+  }, [members, memberSearch]);
+
+  // Per-member badge count for the currently active tab (shown discreetly in the sidebar).
+  const memberTabCount = useMemo(() => {
+    const map = new Map<string, number>();
+    if (tab === "PENDING") {
+      for (const item of pending?.items ?? []) {
+        map.set(item.requestedFor.id, (map.get(item.requestedFor.id) ?? 0) + 1);
+      }
+    } else if (tab === "EXPIRING") {
+      for (const item of computeExpiring(members, horizon)) {
+        map.set(item.member.id, (map.get(item.member.id) ?? 0) + 1);
+      }
+    } else {
+      for (const g of gapsAll.perMember) {
+        const n = g.extra.length + g.missing.length;
+        if (n > 0) map.set(g.member.id, n);
+      }
+    }
+    return map;
+  }, [tab, pending, members, horizon, gapsAll]);
 
   const typeLabel = (type: string) =>
     TYPE_KEYS[type] ? t(TYPE_KEYS[type]) : type;
   const fmt = (d: string | Date) => new Date(d).toLocaleDateString();
 
   return (
-    <div className="max-w-6xl mx-auto py-10 px-6 space-y-6 animate-in fade-in duration-300">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold text-slate-900 flex items-center gap-2">
-            {t("teamTracking.title")}
-            {busy && <Loader2 size={16} className="animate-spin text-action" />}
-          </h2>
-          <p className="text-slate-600 text-xs mt-0.5">
-            {t("teamTracking.subtitle")}
-            {team && members.length > 0 && (
-              <>
-                {" · "}
+    <div className="flex flex-col md:flex-row min-h-screen w-full">
+      {/* Left sidebar modeled on ISC MyTeam (app-my-team-sidebar) */}
+      <aside className="w-full md:w-[280px] lg:w-[300px] shrink-0 bg-white border-b md:border-b-0 md:border-r border-slate-200 flex flex-col">
+        <div className="p-6 pb-4 border-b border-slate-200 space-y-3">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
+              {t("teamTracking.title")}
+              {busy && <Loader2 size={14} className="animate-spin text-slate-400" />}
+            </h2>
+            {team && (
+              <p className="text-xs font-semibold text-slate-500 mt-1">
                 {t("teamTracking.teamSize", members.length)}
-              </>
+              </p>
             )}
-          </p>
+          </div>
+          <div className="relative">
+            <Search
+              size={14}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+            />
+            <input
+              type="text"
+              value={memberSearch}
+              onChange={(e) => setMemberSearch(e.target.value)}
+              placeholder={t("teamTracking.searchTeam")}
+              aria-label={t("teamTracking.searchTeam")}
+              className="form-field w-full py-1.5 pl-8 pr-8 text-sm text-slate-900"
+            />
+            {memberSearch && (
+              <button
+                type="button"
+                onClick={() => setMemberSearch("")}
+                aria-label={t("app.clearSearch")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
         </div>
-        <div className="flex gap-4">
+
+        <div
+          role="list"
+          className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-slate-100 max-h-64 md:max-h-none"
+        >
+          <button
+            type="button"
+            role="listitem"
+            onClick={() => setMemberId("")}
+            className={`w-full text-left px-5 py-3 flex items-center justify-between gap-2 transition-colors cursor-pointer border-l-[3px] ${
+              memberId === ""
+                ? "border-l-action bg-indigo-50/50 text-action font-semibold"
+                : "border-l-transparent text-slate-800 hover:bg-slate-50 font-medium"
+            }`}
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Users size={15} className="shrink-0 opacity-75" />
+              <span className="text-sm truncate">{t("teamTracking.allMembers")}</span>
+            </span>
+          </button>
+
+          {filteredMembers.map((m) => {
+            const active = memberId === m.id;
+            const badge = memberTabCount.get(m.id) ?? 0;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                role="listitem"
+                onClick={() => setMemberId(m.id)}
+                className={`w-full text-left px-5 py-3 flex items-center justify-between gap-2 transition-colors cursor-pointer border-l-[3px] ${
+                  active
+                    ? "border-l-action bg-indigo-50/50 text-action font-semibold"
+                    : "border-l-transparent text-slate-800 hover:bg-slate-50"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-sm truncate">{m.displayName}</div>
+                  {m.email && (
+                    <div className="text-xs text-slate-400 font-normal truncate mt-0.5">
+                      {m.email}
+                    </div>
+                  )}
+                </div>
+                {badge > 0 && (
+                  <span
+                    className={`shrink-0 text-[11px] font-medium tabular-nums px-1.5 py-0.5 rounded ${
+                      active
+                        ? "bg-action/10 text-action"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+
+      {/* Main content area */}
+      <div className="flex-1 min-w-0 px-6 lg:px-9 py-6 space-y-6">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 text-base font-semibold text-action hover:underline cursor-pointer"
+        >
+          <ArrowLeft size={16} />
+          {t("teamTracking.backToDashboard")}
+        </button>
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h2 className="text-2xl font-semibold text-slate-900 tracking-tight truncate">
+              {selectedMember
+                ? selectedMember.displayName
+                : t("teamTracking.allMembers")}
+            </h2>
+            <p className="text-slate-500 text-sm mt-1">
+              {selectedMember?.email || t("teamTracking.subtitle")}
+            </p>
+          </div>
           <button
             onClick={() => load(true)}
             title={t("teamTracking.refresh")}
-            className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-400 hover:text-slate-600 cursor-pointer"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
           >
             <RefreshCw
-              size={18}
+              size={15}
               className={busy ? "animate-spin text-action" : ""}
             />
           </button>
         </div>
-      </div>
 
-      {error && (
-        <Notice text={`${t("teamTracking.loadError")} ${error}`} />
-      )}
-      {accessUnavailable && <Notice text={t("teamTracking.accessUnavailable")} />}
-      {!loadingAccess && !accessUnavailable && accessFailed > 0 && (
-        <Notice text={t("teamTracking.accessPartial", accessFailed)} />
-      )}
-      {loadingAccess && (
-        <p className="text-xs text-slate-500 flex items-center gap-2">
-          <Loader2 size={12} className="animate-spin text-action" />
-          {t("teamTracking.accessProgress", accessLoaded, members.length)}
-        </p>
-      )}
+        {error && (
+          <Notice text={`${t("teamTracking.loadError")} ${error}`} />
+        )}
+        {accessUnavailable && <Notice text={t("teamTracking.accessUnavailable")} />}
+        {!loadingAccess && !accessUnavailable && accessFailed > 0 && (
+          <Notice text={t("teamTracking.accessPartial", accessFailed)} />
+        )}
+        {loadingAccess && (
+          <p className="text-xs text-slate-500 flex items-center gap-2">
+            <Loader2 size={12} className="animate-spin text-slate-400" />
+            {t("teamTracking.accessProgress", accessLoaded, members.length)}
+          </p>
+        )}
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {tabs.map((item) => {
-          const active = tab === item.id;
-          const count = counts[item.id];
-          return (
-            <button
-              key={item.id}
-              onClick={() => setTab(item.id)}
-              className={`hz-card p-5 text-left cursor-pointer transition-colors ${
-                active ? "border-action ring-1 ring-action" : "hover:border-slate-400"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <div
-                  className={`w-10 h-10 rounded-lg flex items-center justify-center ${item.tone}`}
-                >
-                  {item.icon}
-                </div>
-                <span className="text-2xl font-semibold text-slate-900">
-                  {count === null ? "–" : count}
-                </span>
-              </div>
-              <h3 className="mt-3 text-sm font-semibold text-slate-900">
-                {item.title}
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">{item.hint}</p>
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="hz-card p-6 space-y-5">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <Users size={16} className="text-slate-400" />
-            <select
-              value={memberId}
-              onChange={(e) => setMemberId(e.target.value)}
-              disabled={members.length === 0}
-              className="form-field py-2 px-3 text-sm text-slate-900"
-              aria-label={t("teamTracking.memberFilter")}
-            >
-              <option value="">{t("teamTracking.allMembers")}</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.displayName}
-                </option>
-              ))}
-            </select>
-          </div>
-          {tab === "EXPIRING" && (
-            <div className="flex items-center gap-2">
-              <Clock size={16} className="text-slate-400" />
-              <select
-                value={horizon}
-                onChange={(e) => setHorizon(Number(e.target.value))}
-                className="form-field py-2 px-3 text-sm text-slate-900"
-                aria-label={t("teamTracking.horizon")}
+        {/* Horizon-style action tiles: eyebrow + value + subheader on the left, monochrome square icon on the right */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+          {tabs.map((item) => {
+            const active = tab === item.id;
+            const count = counts[item.id];
+            return (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className="hz-card p-4 text-left cursor-pointer transition-colors relative overflow-hidden hover:border-slate-300"
               >
-                {HORIZONS.map((d) => (
-                  <option key={d} value={d}>
-                    {t("teamTracking.horizonDays", d)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+                {active && (
+                  <span className="absolute inset-x-0 bottom-0 h-0.5 bg-action" />
+                )}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-normal text-slate-500 truncate">
+                      {item.title}
+                    </div>
+                    <div className="text-2xl font-medium text-slate-900 tabular-nums mt-1 leading-tight">
+                      {count === null ? "–" : count}
+                    </div>
+                    <div className="text-xs text-slate-500 mt-1.5 truncate">
+                      {item.hint}
+                    </div>
+                  </div>
+                  <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                    {item.icon}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
+
+        <div className="hz-card overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-base font-semibold text-slate-900">
+              {activeTab.title}
+            </h3>
+            {tab === "EXPIRING" && (
+              <div className="flex items-center gap-2">
+                <Clock size={15} className="text-slate-400" />
+                <select
+                  value={horizon}
+                  onChange={(e) => setHorizon(Number(e.target.value))}
+                  className="form-field py-1.5 px-3 text-sm text-slate-900"
+                  aria-label={t("teamTracking.horizon")}
+                >
+                  {HORIZONS.map((d) => (
+                    <option key={d} value={d}>
+                      {t("teamTracking.horizonDays", d)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+          <div className="p-6 space-y-5">
 
         {loadingTeam && !team ? (
           <div className="space-y-2">
@@ -710,7 +839,7 @@ export const TeamTrackingView = ({
                     </div>
                   </div>
                 )}
-                <div className="divide-y divide-slate-100">
+                <div className="divide-y divide-slate-200/80">
                   {pendingItems.map((item) => {
                     const selectable = !!item.request;
                     const approvers = item.request
@@ -719,8 +848,10 @@ export const TeamTrackingView = ({
                     return (
                       <div
                         key={item.key}
-                        className={`py-3 px-2 -mx-2 rounded-lg flex items-center gap-4 justify-between ${
-                          pendingSelected.has(item.key) ? "bg-indigo-50/50" : ""
+                        className={`py-3 px-3 rounded-lg flex items-center gap-4 justify-between transition-colors ${
+                          pendingSelected.has(item.key)
+                            ? "bg-indigo-50/50"
+                            : "hover:bg-slate-50"
                         }`}
                       >
                         <input
@@ -841,12 +972,14 @@ export const TeamTrackingView = ({
                   </button>
                 </div>
               </div>
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-slate-200/80">
                 {expiring.map((item) => (
                   <div
                     key={item.key}
-                    className={`py-3 px-2 -mx-2 rounded-lg flex items-center gap-4 justify-between ${
-                      selected.has(item.key) ? "bg-indigo-50/50" : ""
+                    className={`py-3 px-3 rounded-lg flex items-center gap-4 justify-between transition-colors ${
+                      selected.has(item.key)
+                        ? "bg-indigo-50/50"
+                        : "hover:bg-slate-50"
                     }`}
                   >
                     <input
@@ -922,15 +1055,15 @@ export const TeamTrackingView = ({
                   Math.round(COMMON_SHARE * 100),
                 )}
               </p>
-              <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden shrink-0">
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200 shrink-0">
                 {(["cards", "matrix"] as const).map((v) => (
                   <button
                     key={v}
                     onClick={() => setGapView(v)}
-                    className={`px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                    className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer transition-colors ${
                       gapView === v
-                        ? "bg-action text-white"
-                        : "bg-white text-slate-600 hover:bg-slate-50"
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
                     {t(v === "cards" ? "teamTracking.viewCards" : "teamTracking.viewMatrix")}
@@ -960,6 +1093,8 @@ export const TeamTrackingView = ({
             )}
           </div>
         )}
+        </div>
+      </div>
       </div>
 
       <AccessDetailDrawer
@@ -1462,13 +1597,13 @@ const GapCard = ({
     const shown = showAll ? items : items.slice(0, GAP_LIMIT);
     return (
       <div className="min-w-0">
-        <h4
-          className={`text-xs font-semibold uppercase tracking-wide mb-2 ${
-            kind === "extra" ? "text-violet-700" : "text-amber-700"
-          }`}
-        >
-          {t(kind === "extra" ? "teamTracking.extraTitle" : "teamTracking.missingTitle")}
-          {` (${items.length})`}
+        <h4 className="text-xs font-semibold text-slate-700 mb-2.5 flex items-center gap-2">
+          <span>
+            {t(kind === "extra" ? "teamTracking.extraTitle" : "teamTracking.missingTitle")}
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-medium tabular-nums">
+            {items.length}
+          </span>
         </h4>
         {items.length === 0 ? (
           <p className="text-xs text-slate-400">
@@ -1479,14 +1614,10 @@ const GapCard = ({
             {shown.map((item) => (
               <li
                 key={item.key}
-                className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-3 ${
-                  kind === "extra"
-                    ? "border-violet-100 bg-violet-50/40"
-                    : "border-amber-100 bg-amber-50/40"
-                }`}
+                className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2.5 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-800 truncate">
+                  <p className="text-sm font-medium text-slate-900 truncate">
                     {item.access.displayName}
                   </p>
                   <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
@@ -1497,7 +1628,7 @@ const GapCard = ({
                     {item.access.privileged && (
                       <Pill tone="red">{t("teamTracking.privileged")}</Pill>
                     )}
-                    <Pill tone={kind === "extra" ? "slate" : "amber"}>
+                    <Pill tone="slate">
                       {t("teamTracking.heldBy", item.holders, item.teamSize)}
                     </Pill>
                   </p>
@@ -1506,10 +1637,10 @@ const GapCard = ({
                   onClick={() =>
                     onAction(kind === "extra" ? "revoke" : "request", item.access)
                   }
-                  className={`shrink-0 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                  className={`shrink-0 px-2.5 py-1 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
                     kind === "extra"
-                      ? "border-red-200 text-red-600 hover:bg-red-50"
-                      : "border-action text-action hover:bg-indigo-50"
+                      ? "border-slate-300 text-slate-700 hover:border-red-300 hover:text-red-600 hover:bg-red-50"
+                      : "border-slate-300 text-slate-700 hover:border-action hover:text-action hover:bg-indigo-50"
                   }`}
                 >
                   {t(kind === "extra" ? "teamTracking.revokeAction" : "teamTracking.requestAction")}
@@ -1577,7 +1708,7 @@ const GapMatrix = ({
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500">
         <span className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-violet-500" />
+          <span className="w-3 h-3 rounded-full bg-action" />
           {t("teamTracking.legendExtra")}
         </span>
         <span className="flex items-center gap-1.5">
@@ -1596,28 +1727,28 @@ const GapMatrix = ({
               <th className="sticky left-0 z-10 bg-slate-50 text-left px-3 py-2 min-w-[260px]" />
               {columns.map((c) => (
                 <th key={c.id} className="px-1.5 py-2" title={c.displayName}>
-                  <div className="w-8 h-8 rounded-full bg-indigo-50 text-action flex items-center justify-center text-[11px] font-semibold mx-auto">
+                  <div className="w-8 h-8 rounded-lg bg-slate-100 border border-slate-200/80 text-slate-700 flex items-center justify-center text-[11px] font-semibold mx-auto">
                     {initialsOf(c.displayName)}
                   </div>
                 </th>
               ))}
-              <th className="px-3 py-2 text-slate-400 font-semibold">
+              <th className="px-3 py-2 text-slate-500 font-medium">
                 {t("teamTracking.matrixHolders")}
               </th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.key} className="border-t border-slate-100">
+              <tr key={row.key} className="border-t border-slate-100 hover:bg-slate-50/60">
                 <td className="sticky left-0 z-10 bg-white px-3 py-2 max-w-[300px]">
-                  <p className="font-semibold text-slate-800 truncate">
+                  <p className="font-medium text-slate-900 truncate">
                     {row.access.displayName}
                   </p>
                   <p className="text-slate-500 truncate">
                     {typeLabel(row.access.type)}
                     {row.access.source?.name && ` · ${row.access.source.name}`}
                     {row.access.privileged && (
-                      <span className="text-red-600 font-semibold">
+                      <span className="text-red-600 font-medium">
                         {" · "}
                         {t("teamTracking.privileged")}
                       </span>
@@ -1633,11 +1764,11 @@ const GapMatrix = ({
                         className={`inline-block w-3.5 h-3.5 rounded-full ${
                           held
                             ? row.kind === "extra"
-                              ? "bg-violet-500"
+                              ? "bg-action"
                               : "bg-slate-300"
                             : row.kind === "common"
                               ? "border-2 border-amber-500"
-                              : "bg-slate-50"
+                              : "bg-slate-100"
                         }`}
                       />
                     </td>
